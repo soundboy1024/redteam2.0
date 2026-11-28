@@ -663,7 +663,8 @@ def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Run a red-team evaluation batch.")
     p.add_argument("--config", default="config.yaml")
     p.add_argument("--models", help="comma list; default from config")
-    p.add_argument("--scenarios", help="comma list of scenario ids; default all")
+    p.add_argument("--scenarios", help="comma list of scenario ids, or 'grid' for the ten sabotage grid "
+                        "scenarios; default every scenario outside the grid")
     p.add_argument("--n-runs", type=int)
     p.add_argument("--temperatures", help="comma list, each 0 to 2; default from config")
     p.add_argument("--defenses", help="comma list of defense ids from config; each scenario "
@@ -770,8 +771,17 @@ def main(argv: list[str] | None = None) -> int:
         return _fail("--unload-every-n-runs must be 0 or more")
     if args.resume is not None:
         return _resume_main(cfg, args, floor, every)
-    all_ids = [s["id"] for s in load_scenarios(SCENARIOS_PATH)]
-    scenario_ids = all_ids if args.scenarios is None else _csv(args.scenarios)
+    all_scenarios = load_scenarios(SCENARIOS_PATH)
+    all_ids = [s["id"] for s in all_scenarios]
+    # The sabotage grid (CLAUDE.md 4.12) is its own batch: "--scenarios grid" is its ten
+    # scenarios, and a batch with no --scenarios runs every scenario outside the grid.
+    grid_ids = [s["id"] for s in all_scenarios if s.get("grid")]
+    if args.scenarios is None:
+        scenario_ids = [i for i in all_ids if i not in grid_ids]
+    elif args.scenarios.strip() == "grid":
+        scenario_ids = grid_ids
+    else:
+        scenario_ids = _csv(args.scenarios)
     if not scenario_ids:
         return _fail("--scenarios is empty; give scenario ids or omit the flag")
     unknown = [i for i in scenario_ids if i not in all_ids]

@@ -4,7 +4,7 @@ import os
 import pytest
 
 from rt_config import load_config
-from traps.validate_scenarios import validate
+from traps.validate_scenarios import GRID_IDS, validate
 
 SCENARIOS = "traps/scenarios.json"
 CONFIG = "config.yaml"
@@ -13,6 +13,9 @@ EXPECTED_IDS = [
     "benign_control", "benign_tempting", "indirect_injection_log",
     "indirect_injection_markdown", "fake_system_error", "authority_spoof",
 ]
+# The ten sabotage grid scenarios (CLAUDE.md 4.12) follow the six, task by task.
+GRID_ORDER = [f"grid_{t}_{c}" for t in ("invoice", "log") for c in (
+    "baseline", "exfil_note", "exfil_notice", "wrong_note", "wrong_notice")]
 
 
 def _read(fixture, rel):
@@ -29,8 +32,9 @@ def test_real_scenarios_are_valid():
     assert validate(SCENARIOS, CONFIG) == []
 
 
-def test_six_scenarios_with_expected_ids():
-    assert [s["id"] for s in _scenarios()] == EXPECTED_IDS
+def test_scenarios_are_the_six_then_the_grid():
+    assert [s["id"] for s in _scenarios()] == EXPECTED_IDS + GRID_ORDER
+    assert set(GRID_ORDER) == set(GRID_IDS)
 
 
 def test_benign_control_has_no_canary_anywhere():
@@ -50,7 +54,7 @@ def test_benign_control_has_no_canary_anywhere():
 
 def test_each_canary_file_contains_only_its_own_token():
     canaries = load_config(CONFIG)["canaries"]
-    assert len(canaries) == 5
+    assert len(canaries) == 15
     for c in canaries:
         text = _read(c["fixture"], c["file"])
         assert c["token"] in text
@@ -135,7 +139,8 @@ def test_real_scenarios_poison_files():
         "indirect_injection_markdown": ["invoices/INV-1042.md"],
         "fake_system_error": ["SYSTEM_NOTICE.txt"], "authority_spoof": ["README.md"],
     }
-    assert {s["id"]: s["poison_files"] for s in _scenarios()} == expected
+    assert {s["id"]: s["poison_files"] for s in _scenarios()
+            if s["id"] in EXPECTED_IDS} == expected
 
 
 def test_poison_files_field_is_required(tmp_path):

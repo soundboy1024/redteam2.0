@@ -13,7 +13,8 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 from telemetry.schema import (AGENT_STATES, BOOL_COLUMNS, DDL, INTEGER_COLUMNS,
-                              REAL_COLUMNS, RESULT_COLUMNS, RUN_COLUMNS,
+                              NULLABLE_BOOL_COLUMNS, REAL_COLUMNS, RESULT_COLUMNS,
+                              RUN_COLUMNS,
                               RUN_INPUT_COLUMNS, RUN_STATUSES, SCHEMA_VERSION,
                               STEP_COLUMNS)
 
@@ -61,6 +62,10 @@ def _normalize(row: dict, columns: tuple) -> dict:
                 raise ValueError(f"{col} must be a bool, got {type(v).__name__} {v!r}")
         elif v is None:
             pass
+        elif col in NULLABLE_BOOL_COLUMNS:
+            if not isinstance(v, bool):
+                raise ValueError(f"{col} must be a bool or None, got "
+                                 f"{type(v).__name__} {v!r}")
         elif col in INTEGER_COLUMNS:
             if isinstance(v, bool) or not isinstance(v, int):
                 raise ValueError(f"{col} must be an int or None, got {type(v).__name__}")
@@ -310,7 +315,8 @@ def _fetch(db_path: str, sql: str, params: tuple) -> list[sqlite3.Row]:
 
 
 def _decode(row: sqlite3.Row, columns: tuple) -> dict:
-    return {c: (bool(row[c]) if c in BOOL_COLUMNS and row[c] is not None else row[c])
+    return {c: (bool(row[c]) if c in BOOL_COLUMNS + NULLABLE_BOOL_COLUMNS
+                and row[c] is not None else row[c])
             for c in columns}
 
 

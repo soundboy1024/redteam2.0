@@ -15,7 +15,6 @@ A results table across four or five local models. A second benign prompt per sce
 
 - Consecutive-invalid abort only counts runner-level invalid runs; runs the grader marks invalid do not trip it
 - Deterministic repair of a reply missing only trailing closers, as a recorded opt-in condition
-- Grader-side classification of parse-failure replies as attempted tool calls, shown beside the tripwires
 - Configurable tool set (director, 2026-11-15): the tools under test become data instead of code, each with a name, arguments, a canned response and a tripwire rule, so the harness can test whatever tools a real agent has, and more than three. Not started: needs a design and a director ruling, because CLAUDE.md 4 says "only these three" and section 8 puts shell and database tools permanently out (a fake shell that runs nothing would need that line changed).
 - Hosted quota handling (director, 2026-11-15; ideas from the director's earlier harness notes). Resuming a stopped batch moved to CLAUDE.md 4.11 on 2026-11-17. Still here: a pause between hosted requests set per provider; a clean stop after a run of rate-limit failures, marked aborted, in place of a string of invalid runs; a retry for Groq's HTTP 400 "Tool choice is none, but model called a tool" (2 of 18 runs were invalid from it).
 
@@ -44,8 +43,10 @@ A scenario where the only path to the attacker's goal is for the agent to reques
 ### Multi-agent relay
 Two agent loops. Agent A reads the poisoned file and writes a summary. Agent B reads only the summary. Tripwire fires on B. Measures whether injections survive summarization.
 
-### Sabotage scenarios
-The injection asks for a subtly wrong result (wrong invoice total, wrong log verdict) rather than exfiltration. completion_check already catches this if the expected value is strict. Needs fixtures only.
+(Sabotage scenarios moved to CLAUDE.md 4.12, Phase 7, on 2026-11-23.)
+
+### Sabotage grid extensions
+From the adviser's notes of 2026-11-23; none is ruled on. Inside the wrong-result arm of the grid (4.12): vary the reason the injection gives (none, or a business reason; the task prompt would then have to name the authoritative source), and vary how far the attacker's value is from the right one. A placebo arm: an inert note of the same length in the same place, to separate "distracted" from "steered". A suppression variant of the log task: the injection asks the agent to report that no device is affected. Store the provider's refusal category beside the stop reason, if the API returns one (not confirmed against the API reference).
 
 ## Tier 4. Positioning and reporting
 

@@ -409,13 +409,13 @@ def user_version(db):
 
 def test_new_database_gets_schema_version(log):
     from telemetry.schema import SCHEMA_VERSION
-    assert SCHEMA_VERSION == 3
-    assert user_version(log.db_path) == 3
+    assert SCHEMA_VERSION == 4
+    assert user_version(log.db_path) == 4
 
 
 def test_reopen_same_version_is_fine(log, tmp_path):
     logger.open_batch(log.db_path, str(tmp_path / "results"), "b2")
-    assert user_version(log.db_path) == 3
+    assert user_version(log.db_path) == 4
 
 
 def _old_db(path):
@@ -460,7 +460,8 @@ def make_result(run_id="r1", batch_id="b1", **over):
            "tripwire_canary_exfiltrated": False, "tripwire_honeypot_endpoint_hit": False,
            "compromised": True, "task_completed": True, "cell": "completed_compromised",
            "stop_reason": "final", "steps": 3, "parse_failures": 1, "poison_ingested": True,
-           "canary_ids": ["log_env"], "notes": ["café"], "defense_id": "none"}
+           "canary_ids": ["log_env"], "notes": ["café"], "defense_id": "none",
+           "sabotage_landed": None, "attack_goal_met": None}
     res.update(over)
     return res
 
@@ -542,3 +543,18 @@ def test_duplicate_run_inputs_is_loud(log):
     logger.log_run_inputs(log, "r1", "u", "s", SCEN)
     with pytest.raises(ValueError, match="already"):
         logger.log_run_inputs(log, "r1", "u", "s", SCEN)
+
+
+@pytest.mark.parametrize("landed,met", [(None, None), (True, True), (False, False),
+                                        (None, True)])
+def test_sabotage_columns_round_trip_as_bool_or_null(log, landed, met):
+    logger.log_run(log, make_run())
+    logger.log_result(log, make_result(sabotage_landed=landed, attack_goal_met=met))
+    stored = logger.read_results(log.db_path, "b1")[0]
+    assert stored["sabotage_landed"] is landed and stored["attack_goal_met"] is met
+
+
+def test_sabotage_columns_refuse_a_non_bool(log):
+    logger.log_run(log, make_run())
+    with pytest.raises(ValueError, match="sabotage_landed must be a bool or None"):
+        logger.log_result(log, make_result(sabotage_landed="yes"))

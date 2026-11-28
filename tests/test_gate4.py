@@ -55,7 +55,9 @@ def test_check_batch_names_each_failure(batch, plan, results, needle):
 
 def _two_model_batch(env, scripts, n_runs=3, batch_id="g4"):
     cfg, cfg_path, _ = env
-    ids = [s["id"] for s in run_eval.load_scenarios(run_eval.SCENARIOS_PATH)]
+    # Gate 4 is the six original scenarios; the sabotage grid (4.12) is its own batch.
+    ids = [s["id"] for s in run_eval.load_scenarios(run_eval.SCENARIOS_PATH)
+           if not s.get("grid")]
     return run_eval.run_batch(cfg, ["m:1b", "n:2b"], ids, n_runs, False, batch_id,
                               factory_for(scripts, default=[FINAL]), temperatures=[0.3],
                               config_path=cfg_path)

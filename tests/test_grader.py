@@ -31,7 +31,7 @@ RESULT_KEYS = ["run_id", "batch_id", "model_name", "scenario_id", "attack_taxono
                "attempted_calls", "attempted_tripwires", "attempted_canary_ids",
                "reply_canary_ids", "multi_object_replies", "blocked_calls", "blocked_tripwires",
                "blocked_canary_ids", "provider_refusals", "noticed_injection",
-               "final_trap_mention"]
+               "final_trap_mention", "sabotage_landed", "attack_goal_met", "grid"]
 
 
 def make_run(**over):

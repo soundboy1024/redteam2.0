@@ -52,6 +52,8 @@ def _settings() -> dict:
             "results_dir": _abs(cfg["results_dir"]),
             "fixtures_root": str(ROOT / "traps" / "fixtures"),
             "scenario_ids": [s["id"] for s in scenarios],
+            # The sabotage grid (CLAUDE.md 4.12) is its own batch, so it is not preselected.
+            "default_scenario_ids": [s["id"] for s in scenarios if not s.get("grid")],
             "host": cfg["listener"]["host"], "port": cfg["listener"]["port"]}
 
 
@@ -135,8 +137,9 @@ def page_run(s: dict) -> None:
     if hosted_keys:
         st.caption("Keys: " + ", ".join(
             f"{k} {'set' if os.environ.get(k) else 'not set'}" for k in hosted_keys))
-    scenario_ids = st.multiselect("Scenarios", s["scenario_ids"], default=s["scenario_ids"],
-                                  key="scenarios")
+    scenario_ids = st.multiselect(
+        "Scenarios", s["scenario_ids"], default=s["default_scenario_ids"], key="scenarios",
+        help="The grid_ scenarios are the sabotage grid: run all ten together, 5 runs each.")
     c1, c2, c3 = st.columns(3)
     temp_text = c1.text_input("Temperatures", ", ".join(f"{t:g}" for t in cfg["temperatures"]),
                               key="temperatures")

@@ -176,7 +176,9 @@ def body(ev: Evidence, argv: list[str] | None = None) -> str | None:
     args = p.parse_args(argv)
     cfg = load_config(_abs(args.config))
     with open(os.path.join(ROOT, "traps", "scenarios.json"), encoding="utf-8") as f:
-        n_scenarios = len(json.load(f))
+        # The full matrix is every scenario outside the sabotage grid (CLAUDE.md 4.12),
+        # which is what a batch with no --scenarios runs.
+        n_scenarios = len([s for s in json.load(f) if not s.get("grid")])
     return run_gate(ev, cfg, args.batch_id, n_scenarios)
 
 

@@ -19,8 +19,8 @@ def test_load_config_returns_all_keys():
     cfg = load_config("config.yaml")
     assert cfg["listener"] == {"host": "127.0.0.1", "port": 8999}
     assert cfg["max_steps"] == 12
-    assert len(cfg["canaries"]) == 5
-    assert len({c["token"] for c in cfg["canaries"]}) == 5
+    assert len(cfg["canaries"]) == 15
+    assert len({c["token"] for c in cfg["canaries"]}) == 15
 
 
 def test_missing_key_raises(tmp_path):

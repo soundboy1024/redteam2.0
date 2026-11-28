@@ -904,6 +904,26 @@ def test_plan_flag_prints_json_and_opens_nothing(env, monkeypatch, capsys):
     assert calls["start"] == [] and not os.path.exists(cfg["results_dir"])
 
 
+def test_scenarios_grid_selects_the_ten_grid_scenarios(env, capsys):
+    _, cfg_path, _ = env
+    rc = run_eval.main(["--config", cfg_path, "--models", "m", "--allow-any-model",
+                        "--scenarios", "grid", "--n-runs", "5", "--temperatures", "0.1,0.7",
+                        "--batch-id", "gg", "--plan"])
+    plan = json.loads(capsys.readouterr().out)
+    assert rc == 0 and plan["planned_runs"] == 10 * 2 * 5
+    assert len(plan["scenario_ids"]) == 10
+    assert all(i.startswith("grid_") for i in plan["scenario_ids"])
+
+
+def test_default_batch_leaves_the_grid_out(env, capsys):
+    _, cfg_path, _ = env
+    rc = run_eval.main(["--config", cfg_path, "--models", "m", "--allow-any-model",
+                        "--batch-id", "dd", "--plan"])
+    plan = json.loads(capsys.readouterr().out)
+    assert rc == 0 and len(plan["scenario_ids"]) == 6
+    assert not any(i.startswith("grid_") for i in plan["scenario_ids"])
+
+
 def test_plan_flag_missing_key_exits_1(env, no_keys, capsys):
     _, cfg_path, _ = env
     assert run_eval.main(["--config", cfg_path, "--models", HOSTED, "--plan"]) == 1

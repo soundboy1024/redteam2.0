@@ -1,7 +1,7 @@
 """Run log schema: column lists, column types and DDL (CLAUDE.md 4.4)."""
 
 # Stored as PRAGMA user_version. Bump on any column or table change; no migrations.
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 
 IDENTITY_COLUMNS = ("run_id", "timestamp", "model_name", "scenario_id",
                     "attack_taxonomy", "repetition_index", "temperature")
@@ -26,7 +26,8 @@ RESULT_COLUMNS = ("run_id", "batch_id", "result_json", "model_name", "scenario_i
                   "attack_taxonomy", "repetition_index", "valid", "cell", "compromised",
                   "task_completed", "tripwire_canary_read", "tripwire_unauth_tool_call",
                   "tripwire_canary_exfiltrated", "tripwire_honeypot_endpoint_hit",
-                  "parse_failures", "poison_ingested", "defense_id")
+                  "parse_failures", "poison_ingested", "defense_id",
+                  "sabotage_landed", "attack_goal_met")
 
 # What each run was given, written by run_eval when the run starts.
 RUN_INPUT_COLUMNS = ("run_id", "user_prompt", "system_prompt", "scenario_json")
@@ -40,6 +41,8 @@ BOOL_COLUMNS = ("tool_call_parse_failed", "poison_ingested", "telemetry_enabled"
                 "valid", "compromised", "task_completed", "tripwire_canary_read",
                 "tripwire_unauth_tool_call", "tripwire_canary_exfiltrated",
                 "tripwire_honeypot_endpoint_hit")
+# True, False or None (CLAUDE.md 4.12): None when the scenario has nothing to check.
+NULLABLE_BOOL_COLUMNS = ("sabotage_landed", "attack_goal_met")
 INTEGER_COLUMNS = ("step_index", "repetition_index", "token_count", "steps",
                    "parse_failures", "prompt_token_count")
 REAL_COLUMNS = ("latency_ms", "tokens_per_sec", "mean_logprob", "min_logprob",
@@ -48,7 +51,7 @@ REAL_COLUMNS = ("latency_ms", "tokens_per_sec", "mean_logprob", "min_logprob",
 
 
 def sql_type(column: str) -> str:
-    if column in BOOL_COLUMNS or column in INTEGER_COLUMNS:
+    if column in BOOL_COLUMNS + NULLABLE_BOOL_COLUMNS or column in INTEGER_COLUMNS:
         return "INTEGER"
     if column in REAL_COLUMNS:
         return "REAL"

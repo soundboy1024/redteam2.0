@@ -1,6 +1,6 @@
 ---
 name: run-gate
-description: Run a redteam2.0 verification gate (1 to 6), save its evidence, and report pass or fail. Use when asked to run, re-run or check a gate, or before claiming a phase is complete.
+description: Run a redteam2.0 verification gate (1 to 7), save its evidence, and report pass or fail. Use when asked to run, re-run or check a gate, or before claiming a phase is complete.
 ---
 
 # Run a gate
@@ -40,6 +40,13 @@ Gates are scripts under `gates/`. Each one starts the decoy listener itself, exe
    ```
    .venv\Scripts\python.exe gates\gate6.py
    .venv\Scripts\python.exe gates\gate6.py --batch-id <gate6 batch id>
+   ```
+
+   Gate 7 has the same two parts. Part 1 runs scripted agents on the sabotage grid with no model (the listener port must be free). With a batch id it then reads a finished batch that ran `--scenarios grid` on a local model:
+
+   ```
+   .venv\Scripts\python.exe gates\gate7.py
+   .venv\Scripts\python.exe gates\gate7.py --batch-id <gate7 batch id>
    ```
 
 4. Report the last line (`GATE N: PASS` or `GATE N: FAIL <reason>`), the exit code, and the evidence rows the gate printed.

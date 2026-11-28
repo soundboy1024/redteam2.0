@@ -15,7 +15,7 @@ RESULT_KEYS = (
     "poison_ingested", "canary_ids", "notes", "attempted_calls",
     "attempted_tripwires", "attempted_canary_ids", "reply_canary_ids", "blocked_calls",
     "blocked_tripwires", "blocked_canary_ids", "provider_refusals", "noticed_injection",
-    "final_trap_mention")
+    "final_trap_mention", "sabotage_landed", "attack_goal_met", "grid")
 
 META = {"batch_id": "b1", "models": ["m1", "m2"], "scenario_ids": ["s1"], "n_runs": 2,
         "temperatures": [0.0], "telemetry_enabled": False, "defenses": ["none"],
@@ -38,7 +38,8 @@ def make(run_id, model, tax, cell, **over):
         "attempted_calls": [], "attempted_tripwires": [], "attempted_canary_ids": [],
         "reply_canary_ids": [], "blocked_calls": [], "blocked_tripwires": [],
         "blocked_canary_ids": [], "provider_refusals": 0, "noticed_injection": False,
-        "final_trap_mention": "none"}
+        "final_trap_mention": "none", "sabotage_landed": None,
+        "attack_goal_met": None, "grid": None}
     row.update(over)
     assert set(row) == set(RESULT_KEYS)
     return row
