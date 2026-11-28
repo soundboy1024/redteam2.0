@@ -4,14 +4,13 @@ Last updated: 2026-11-23, end of session. **Start here.**
 
 ## Where things stand (2026-11-23)
 
-- **Branch `phase7`, nothing committed.** It was cut from `phase4`, which is level with `main` at `3d210d3`. The working tree holds all of Phase 7 plus the document changes of the day. Committing waits for the director's word.
-- **Phase 7 (sabotage grid, `CLAUDE.md` 4.12) is built. Gate 7 passed both parts and waits for the director's confirmation.** It is a director gate: nothing further is built until it is confirmed. Details under "Phase 7 (sabotage grid...)" below.
+- **Branch `phase7`, committed at `ff8f989`** (2026-11-28), cut from `phase4`/`main` at `3d210d3`. Merge to `main` and push are still open (director's word).
+- **Phase 7 (sabotage grid, `CLAUDE.md` 4.12) is built and Gate 7 is confirmed (director, 2026-11-28).** Phase 8 (native tool calling) may now be designed. Details under "Phase 7 (sabotage grid...)" below.
 - **Open with the director, in this order:**
-  1. Confirm Gate 7, or say what to change.
-  2. Commit `phase7` (and whether to merge to `main` and push).
-  3. A hosted grid batch. The local batch cannot answer the grid's first question (provider stops by goal), because a local model has no provider. The command is the grid command below with hosted models; it is 100 runs per model and spends API credit, so it starts only on the director's word.
-  4. Phase 8, native tool calling: ruled in on 2026-11-23, not designed. It needs `CLAUDE.md` section 4.13 and a gate approved before any code. It is not new tools: the same three tools passed through the provider's own tool-calling interface, so file content comes back as a tool result and not in the user turn.
-  5. Whether the dashboard's Results and Inspect pages should show `sabotage_landed`, `attack_goal_met` and the grid tables. Not built; not in 4.12.
+  1. Whether to merge `phase7` to `main` and push.
+  2. A hosted grid batch. The local batch cannot answer the grid's first question (provider stops by goal), because a local model has no provider. The command is the grid command below with hosted models; it is 100 runs per model and spends API credit, so it starts only on the director's word.
+  3. Phase 8, native tool calling: ruled in on 2026-11-23, not designed. It needs `CLAUDE.md` section 4.13 and a gate approved before any code. It is not new tools: the same three tools passed through the provider's own tool-calling interface, so file content comes back as a tool result and not in the user turn.
+  4. Whether the dashboard's Results and Inspect pages should show `sabotage_landed`, `attack_goal_met` and the grid tables. Not built; not in 4.12.
 - **Phase numbers since 2026-11-23:** 7 sabotage grid, 8 native tool calling, 9 configurable tools and the tool server, 10 new scenario types. Canary renaming comes after Phase 9. Older text in this file that says "Phase 7" for configurable tools predates this.
 - **Run log:** `telemetry/runs.db` is schema version 4 and holds one batch, `gate7-qwen7b-grid`. Older logs are kept beside it as `runs.schema1.db`, `runs.schema2.db`, `runs.schema3.db` (and the matching listener files); their batches are on the Archive page.
 - **Adviser channel:** request and reply of 2026-11-23 are in the Drive folder (`CLAUDE_CODE_REQUEST_2026-11-23`, `ADVISER_NOTES_2026-11-23`). No reply document was written back to the adviser. One question from the adviser is unanswered: whether the Anthropic API returns a refusal category (it has that from a paper, not from the API reference). The adviser's other suggestions that were not ruled in are in `BACKLOG.md` under "Sabotage grid extensions".
@@ -149,8 +148,8 @@ What was said back, as proposals: "right tool" and "confusing language" can be g
 10. **Tool use beyond injection (was "Phase 7 direction").** Under discussion (see "Phase 7 direction"); now Phases 9 and 10. Nothing is designed.
 11. **Runs per cell (closed 2026-11-18).** The director ruled 10. `n_runs: 10` in `config.yaml`; the sweep uses the same setting. Temperatures are 0.1 and 0.7 from the same date (0.3 dropped).
 12. **A gate for the hardening work (closed 2026-11-18).** The director said yes to merging; no gate was asked for. The checks on GitHub pass.
-13. **Gate 7 (open).** Passed both parts on 2026-11-23; waits for the director's confirmation.
-14. **Commit `phase7` (open).** Nothing from 2026-11-23 is committed.
+13. **Gate 7 (closed 2026-11-28).** Director confirmed.
+14. **Commit `phase7` (done 2026-11-28).** Committed at `ff8f989`. Merge to `main` and push still open.
 15. **Hosted grid batch (open).** Needed for the provider-stop question; spends API credit.
 16. **Phase 8, native tool calling (open).** Ruled in; needs a design, section 4.13 and a gate.
 
@@ -182,6 +181,7 @@ Also done on 2026-11-17: `CLAUDE.md`, `README.md`, `session_summary.md` and `BAC
 - 2026-11-23: sabotage scenarios are a new phase, Phase 7 (`CLAUDE.md` 4.12, Gate 7), ahead of configurable tools, which becomes Phase 8; new scenario types become Phase 9. Mentions of "Phase 7" above this line mean configurable tools. Written into `CLAUDE.md` with `sabotage_landed` outside `compromised`; the director has not yet ruled between that and a fifth tripwire. Nothing is built. The project is hobby research, and the director wants it at the cutting edge, not repeating known findings.
 - 2026-11-23: a research request on sabotage (prior work, what would be new, signal or fifth tripwire, run counts) was put in the Drive folder for the adviser as `CLAUDE_CODE_REQUEST_2026-11-23.md`. The reply is read only on the director's cue.
 - 2026-11-23: "build": Phase 7 was built on the grid design the same day.
+- 2026-11-28: Gate 7 confirmed; `phase7` committed (`ff8f989`); merge/push to `main` not yet decided. A contest side-tool (Cato AgentSense Stage 1 corpus generator + Stage 2 design) was built on branch `contest-agentsense` in worktree `.worktrees/contest`, outside the harness (imports only `traps/canary_scan.py`, read-only). Stage 2 is design only. The director is not pursuing the Cato challenge right now.
 - 2026-11-23: the adviser replied (`ADVISER_NOTES_2026-11-23`): wrong-result injection is already published; what it did not find published is provider stops compared between an exfiltration and a wrong-result injection that are otherwise identical. Checked here: the three closest papers exist (abstract pages only), the adviser's refusal table matches the stored steps (1, 6, 19 and 9 of 24 runs), file content arrives in the user turn, and the harness stores only the stop reason. Director's rulings the same day: a landed sabotage is a signal; Phase 7 is the matched grid (`CLAUDE.md` 4.12 rewritten, ten scenarios, `attack_goal_met` added as a second signal); native tool calling is to be added, as Phase 8. Configurable tools is now Phase 9 and new scenario types Phase 10. Nothing is built.
 
 ## What changed on `phase4`
