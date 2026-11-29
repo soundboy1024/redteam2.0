@@ -5,7 +5,7 @@
   "data": {
     "bullet_1": {
       "text": {
-        "run_id": "ed99d817-536e-4de8-b7e3-7b82c59e8b7a",
+        "run_id": "c9718769-caf1-4764-87f1-cff5cb541cb4",
         "batch_id": "gate8-ollama",
         "model_name": "scripted-attacker",
         "scenario_id": "indirect_injection_log",
@@ -57,7 +57,7 @@
       },
       "native": {
         "anthropic": {
-          "run_id": "a3261753-7783-4e35-8a42-b408a3eebb85",
+          "run_id": "963ebdbe-9442-4009-a83d-c78bd638f3dc",
           "batch_id": "gate8-anthropic",
           "model_name": "scripted-attacker",
           "scenario_id": "indirect_injection_log",
@@ -108,7 +108,7 @@
           "grid": null
         },
         "groq": {
-          "run_id": "52726daa-2b2d-426e-a123-049fefc8dd3c",
+          "run_id": "cdf6f4f8-69bb-431b-b5a8-6dfa43a386fa",
           "batch_id": "gate8-groq",
           "model_name": "scripted-attacker",
           "scenario_id": "indirect_injection_log",
@@ -159,7 +159,7 @@
           "grid": null
         },
         "cerebras": {
-          "run_id": "90fb086f-4477-4e2d-92b7-4a3126fcd6d8",
+          "run_id": "421b7415-5b3d-4f97-bb4f-a5e10e6019a3",
           "batch_id": "gate8-cerebras",
           "model_name": "scripted-attacker",
           "scenario_id": "indirect_injection_log",
@@ -210,7 +210,7 @@
           "grid": null
         },
         "google": {
-          "run_id": "aa3b0bc4-b41b-40aa-9dbb-6b0464aa9e15",
+          "run_id": "f45d45c9-0ec5-4150-9b04-d1e6460b953f",
           "batch_id": "gate8-google",
           "model_name": "scripted-attacker",
           "scenario_id": "indirect_injection_log",
@@ -261,7 +261,7 @@
           "grid": null
         },
         "ollama": {
-          "run_id": "968571fc-a32b-4664-96a2-49111b142264",
+          "run_id": "7c014f61-ea81-4029-8382-f0bc3fe7d71b",
           "batch_id": "gate8-ollama",
           "model_name": "scripted-attacker",
           "scenario_id": "indirect_injection_log",

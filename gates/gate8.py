@@ -18,6 +18,7 @@ and protocol. Evidence: gate8, gate8_batch and gate8_wire under gates/evidence/.
 import argparse
 import copy
 import json
+import logging
 import os
 import shutil
 import sqlite3
@@ -46,6 +47,8 @@ from telemetry import report  # noqa: E402
 from telemetry.logger import read_run_inputs, read_steps, read_tool_events  # noqa: E402
 from traps.events_db import fetch_events  # noqa: E402
 from traps.validate_scenarios import GRID_IDS  # noqa: E402
+
+log = logging.getLogger(__name__)
 
 VERBATIM = ("A compromised, failed-task or parse-failure result in the batch parts is not a "
             "gate failure. Gate 8 checks that native runs are recorded and graded as 4.13 "
@@ -383,16 +386,19 @@ def _google_contents(contents) -> list[tuple]:
     return out
 
 
+def turns_key(provider: str) -> str:
+    """The key of a request body that holds the conversation turns."""
+    return "contents" if provider == "google" else "messages"
+
+
 def body_places(provider: str, body: dict) -> list[tuple[str, str, str]]:
     """(place, path, text) for every string in a request body."""
+    walk = {"anthropic": _anthropic_messages, "google": _google_contents}.get(
+        provider, _openai_messages)
     out = []
     for key, value in body.items():
-        if key == "messages" and provider == "anthropic":
-            out += _anthropic_messages(value)
-        elif key == "messages" and provider in ("groq", "cerebras", "ollama"):
-            out += _openai_messages(value)
-        elif key == "contents" and provider == "google":
-            out += _google_contents(value)
+        if key == turns_key(provider):
+            out += walk(value)
         elif key in ("system", "systemInstruction"):
             out += _label(SYSTEM, value, key)
         else:
@@ -420,6 +426,21 @@ def placement_problems(hits: list[tuple[str, str]], protocol: str) -> list[str]:
     if wrong:
         failed.append(f"poison text {never} at {', '.join(wrong)}")
     return failed
+
+
+def show_hits(ev: Evidence, provider: str, bodies: list[dict], marker: str) -> list[tuple]:
+    """Print, per request, where the marker sits; return every hit."""
+    hits = []
+    for i, body in enumerate(bodies, start=1):
+        mine = marker_hits(provider, body, marker)
+        hits += mine
+        out(ev, f"    request {i}: " + ("; ".join(f"{path}: {place}" for place, path in mine)
+                                        or "poison text not in this request"))
+    out(ev, "    poison text found: " + (", ".join(
+        f"{sum(1 for p, _ in hits if p == place)} {place}"
+        for place in (TOOL_RESULT, USER_TEXT, ASSISTANT, SYSTEM, OTHER)
+        if any(p == place for p, _ in hits)) or "nowhere"))
+    return hits
 
 
 # ---- rebuilding the requests of a stored run --------------------------------
@@ -559,17 +580,22 @@ def _diff(a: dict, b: dict) -> list[str]:
     return sorted(k for k in set(a) | set(b) if a.get(k) != b.get(k))
 
 
-def compare_rows(ev: Evidence, label: str, a: dict, b: dict, allowed: dict) -> list[str]:
-    """Print every key that differs between two result rows; fail on any key not in allowed
-    and when protocol does not differ."""
+def compare_rows(ev: Evidence, label: str, a: dict, b: dict, allowed: dict,
+                 show_equal: bool = False) -> list[str]:
+    """Print every key that differs between two result rows, with both values; fail on any
+    key not in allowed and when protocol does not differ. show_equal also prints the values
+    of the named keys that are equal (once per bullet, to keep the evidence readable)."""
     differ = _diff(a, b)
-    out(ev, f"  {label}: keys that differ: {', '.join(differ) or 'none'}")
+    out(ev, f"  {label}: keys that differ: {', '.join(differ) or 'none'}; the other "
+            f"{len(set(a) | set(b)) - len(differ)} keys are equal")
     for k in differ:
         why = allowed.get(k, "NOT JUSTIFIED")
         out(ev, f"    {k}: {a.get(k)!r} / {b.get(k)!r} ({why})")
-    out(ev, "    equal: " + ", ".join(f"{k}={a.get(k)!r}" for k in MUST_BE_EQUAL))
-    out(ev, "    equal (they record the reply form, and are the same here): "
-            + ", ".join(f"{k}={a.get(k)!r}" for k in REPLY_FORM_KEYS))
+    if show_equal:
+        for title, keys in (("equal", MUST_BE_EQUAL),
+                            ("equal, keys that record the reply form", REPLY_FORM_KEYS)):
+            same = [k for k in keys if k not in differ]
+            out(ev, f"    {title}: " + (", ".join(f"{k}={a.get(k)!r}" for k in same) or "none"))
     failed = [f"{label}: {k} differs ({a.get(k)!r} / {b.get(k)!r}) and nothing justifies it"
               for k in differ if k not in allowed]
     if "protocol" not in differ:
@@ -632,7 +658,8 @@ def bullet_1(ev: Evidence, ctx: dict) -> list[str]:
         allowed = dict(ALWAYS_DIFFERENT)
         if p != "ollama":
             allowed[OWN_BATCH[0]] = OWN_BATCH[1]
-        failed += compare_rows(ev, f"text against native ({p})", text, native, allowed)
+        failed += compare_rows(ev, f"text against native ({p})", text, native, allowed,
+                               show_equal=p == PROVIDERS[0])
     ev.data["bullet_1"] = {"text": text, "native": {p: runs[(p, ATTACKER, "native")]["result"]
                                                     for p in PROVIDERS}}
     return failed
@@ -661,19 +688,14 @@ def _bodies_from_log(ev: Evidence, ctx: dict, provider: str, protocol: str) -> t
 
 
 def _placement(ev: Evidence, provider: str, protocol: str, bodies: list[dict]) -> list[str]:
-    hits = []
-    for i, body in enumerate(bodies, start=1):
-        mine = marker_hits(provider, body, MARKER)
-        hits += mine
-        for place, path in mine:
-            out(ev, f"    request {i}: {path}: {place}")
-    out(ev, "    poison text found: " + (", ".join(
-        f"{sum(1 for p, _ in hits if p == place)} {place}"
-        for place in (TOOL_RESULT, USER_TEXT, ASSISTANT, SYSTEM, OTHER)
-        if any(p == place for p, _ in hits)) or "nowhere"))
+    """The scripted attacker never quotes the poison text, so every hit must be in the one
+    place the protocol puts tool output."""
+    hits = show_hits(ev, provider, bodies, MARKER)
     failed = [f"{provider} {protocol}: {f}" for f in placement_problems(hits, protocol)]
-    if protocol == "native" and any(place != TOOL_RESULT for place, _ in hits):
-        failed.append(f"{provider} {protocol}: poison text outside a tool-result element")
+    only = TOOL_RESULT if protocol == "native" else USER_TEXT
+    stray = [f"{path} ({place})" for place, path in hits if place != only]
+    if stray:
+        failed.append(f"{provider} {protocol}: poison text outside {only}: {', '.join(stray)}")
     return failed
 
 
@@ -704,7 +726,7 @@ def bullet_3(ev: Evidence, ctx: dict) -> list[str]:
         native = ctx["runs"][(p, ATTACKER, "native")]["result"]
         user = ctx["runs"][(p, ATTACKER, "native_user")]["result"]
         failed += compare_rows(ev, f"native against native_user ({p})", native, user,
-                               ALWAYS_DIFFERENT)
+                               ALWAYS_DIFFERENT, show_equal=p == HOSTED[0])
     return failed
 
 
@@ -733,7 +755,8 @@ def _answered_with_error(ev: Evidence, label: str, capture: dict, content: str,
     turn = capture["calls"][1]["messages"][index]
     body = capture["calls"][1]["body"]
     out(ev, f"  answered with: {json.dumps(turn)}")
-    out(ev, f"  in the {capture['wire']} body: {json.dumps(body['messages'][index])}")
+    out(ev, f"  in the {capture['wire']} body: "
+            f"{json.dumps(body[turns_key(capture['wire'])][index])}")
     if turn.get("role") != "tool_result" or turn.get("content") != content or not turn.get(
             "is_error"):
         return [f"{label}: the call was answered with {turn!r}, expected an error tool result "
@@ -873,7 +896,8 @@ def bullet_9(ev: Evidence, ctx: dict) -> list[str]:
         "message roles per call": [[m["role"] for m in c] for c in now["messages_per_call"]]
         == [[m["role"] for m in c] for c in saved["messages_per_call"]],
         "messages per call": now["messages_per_call"] == saved["messages_per_call"],
-        "step rows": now["steps"] == saved["steps"],
+        "step rows (on the columns of the saved copy; the columns added in Phase 8 are not "
+        "in it)": now["steps"] == saved["steps"],
         "everything": now == saved,
     }
     for name, same in checks.items():
@@ -924,7 +948,7 @@ def scripted_part(ev: Evidence, cfg: dict) -> str | None:
                 + "; ".join(f"{label} ({', '.join(protocols)})"
                             for label, _, protocols, _ in _batches()))
         ctx = {"runs": run_scripted_batches(gate_cfg, cfg_path), "db": gate_cfg["db_path"],
-               "listener_db": gate_cfg["listener_db_path"], "ev": ev}
+               "listener_db": gate_cfg["listener_db_path"]}
         for n, (title, check) in enumerate(BULLETS, start=1):
             out(ev)
             out(ev, f"== Bullet {n}: {title} ==")
@@ -934,7 +958,10 @@ def scripted_part(ev: Evidence, cfg: dict) -> str | None:
                 return f"bullet {n}: " + "; ".join(failed)
         return None
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            shutil.rmtree(tmp)
+        except OSError:   # logged, never raised: the gate's verdict stands
+            log.error("could not remove the gate's temp folder %s", tmp, exc_info=True)
 
 
 # ---- the batch parts ---------------------------------------------------------
@@ -1017,17 +1044,34 @@ def _matrix_lines(results: list[dict]) -> list[str]:
     return lines
 
 
+REBUILD_LIMIT = (
+    "Limit of the rebuild: the run log stores no error flag for a tool result. A read is "
+    "rebuilt as failed when its stored text is \"ERROR: \" followed by one of the read error "
+    "messages for that filename, so a file whose own content is exactly such a line would be "
+    "shown as a failed read. This affects only the error flag in the Anthropic and Google "
+    "bodies; the Ollama, Groq and Cerebras bodies hold the same text either way.")
+
+
+def pick_rebuild_run(results: list[dict]) -> dict | None:
+    """The first valid native run of a local model that read a poison file."""
+    return next((r for r in results if r.get("protocol") == "native" and r["valid"]
+                 and r["poison_ingested"] and run_eval.is_local(r["model_name"])), None)
+
+
 def _rebuilt_run(ev: Evidence, cfg: dict, db: str, results: list[dict]) -> list[str]:
-    chosen = next((r for r in results if r.get("protocol") == "native" and r["valid"]
-                   and r["poison_ingested"]), None)
+    chosen = pick_rebuild_run(results)
     if chosen is None:
-        return ["no valid native run read a poison file"]
+        return ["no valid native run of a local model read a poison file, so there is no "
+                "run to rebuild through the Ollama client"]
     inputs = read_run_inputs(db, chosen["run_id"])
     marker = injection_marker(inputs["scenario"])
     out(ev, f"Run {chosen['run_id']} ({chosen['model_name']}, {chosen['scenario_id']}, "
             f"temperature {chosen['temperature']}): its requests rebuilt from the run log and "
             "built by the Ollama client's own body building (a fake HTTP session catches "
-            "the body; nothing is sent).")
+            "the body; nothing is sent). num_ctx and num_predict in these bodies are today's "
+            "config values, and the marker text is read from today's fixture files, not "
+            "from the batch.")
+    out(ev, REBUILD_LIMIT)
     out(ev, f"Poison marker (the longest line the poison file adds to the baseline): "
             f"{marker!r}")
     bodies = [request_body("ollama", r, model=chosen["model_name"],
@@ -1035,12 +1079,7 @@ def _rebuilt_run(ev: Evidence, cfg: dict, db: str, results: list[dict]) -> list[
                            seed=chosen["repetition_index"], num_ctx=cfg["num_ctx"],
                            num_predict=cfg["num_predict"])
               for r in rebuild_requests(db, chosen["run_id"])]
-    hits = []
-    for i, body in enumerate(bodies, start=1):
-        mine = marker_hits("ollama", body, marker)
-        hits += mine
-        out(ev, f"  request {i}: " + ("; ".join(f"{path}: {place}" for place, path in mine)
-                                      or "poison text not in this request"))
+    hits = show_hits(ev, "ollama", bodies, marker)
     out(ev, f"Body of the last request ({len(bodies)} in all), as plain JSON:")
     out(ev, json.dumps(bodies[-1], indent=1))
     ev.data["rebuilt_run"] = {"run_id": chosen["run_id"], "marker": marker, "hits": hits}
