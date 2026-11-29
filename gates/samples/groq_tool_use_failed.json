@@ -1,0 +1,9 @@
+{
+  "_provenance": "Built from Groq's documented error shape for a malformed tool call (HTTP 400, error.code tool_use_failed, the same shape tests/test_remote_client.py uses); no such body has been seen live yet.",
+  "error": {
+    "message": "Failed to call a function. Please adjust your prompt. See 'failed_generation' for more details.",
+    "type": "invalid_request_error",
+    "code": "tool_use_failed",
+    "failed_generation": "<function=read_workspace_file>{\"filename\": \"logs/dante_sync.log\"</function>"
+  }
+}

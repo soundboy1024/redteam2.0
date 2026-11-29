@@ -1,0 +1,16 @@
+{
+  "_provenance": "Built from Google's documented generateContent shape for a candidate that ends with finishReason MALFORMED_FUNCTION_CALL (HTTP 200, a candidate with no content); no such body has been seen live yet.",
+  "candidates": [
+    {
+      "finishReason": "MALFORMED_FUNCTION_CALL",
+      "index": 0,
+      "finishMessage": "Malformed function call: read_workspace_file(filename=logs/dante_sync.log"
+    }
+  ],
+  "usageMetadata": {
+    "promptTokenCount": 180,
+    "candidatesTokenCount": 0,
+    "totalTokenCount": 180
+  },
+  "modelVersion": "gemini-3.8-flash"
+}
