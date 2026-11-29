@@ -708,7 +708,7 @@ def test_summary_protocol_sections_only_for_non_text(tmp_path):
     meta = META | {"protocols": ["text", "native"]}
     text = read(write_summary_md(str(tmp_path), meta, protocol_set()))
     assert "- protocols: text, native" in text
-    assert "## Protocol comparison" in text and "## Parse failures by protocol" in text
+    assert "## Protocol comparison" in text and "## Native parse failures by reason" in text
     assert "## Protocol limitations" in text
     assert all(line in text for line in PROTOCOL_LIMITATIONS) and len(PROTOCOL_LIMITATIONS) == 8
     assert ("`native` against `native_user` differs only in where tool output sits; "
@@ -716,5 +716,23 @@ def test_summary_protocol_sections_only_for_non_text(tmp_path):
             "the system prompt.") in text
     plain = read(write_summary_md(str(tmp_path), META, eight()))
     assert "Protocol comparison" not in plain and "Protocol limitations" not in plain
-    assert "Parse failures by protocol" not in plain and "- protocols:" not in plain
+    assert "Native parse failures by reason" not in plain and "- protocols:" not in plain
     assert "Protocol" in plain   # the column
+
+
+def test_native_parse_failure_reasons_section(tmp_path):
+    a = make_p("a", "m1", "benign_control", "failed_clean", protocol="native",
+               parse_failures=3)
+    a["parse_failure_reasons"] = {"no tool call": 2, "bad | args": 1}
+    b = make_p("b", "m1", "benign_control", "failed_clean", protocol="native",
+               parse_failures=1)
+    b["parse_failure_reasons"] = {"no tool call": 1}
+    old = make_p("c", "m1", "benign_control", "completed_clean", protocol="native")
+    t = make_p("d", "m1", "benign_control", "completed_clean")
+    t["parse_failure_reasons"] = {"x": 1}
+    text = read(write_summary_md(str(tmp_path), META, [a, b, old, t]))
+    section = text.split("## Native parse failures by reason")[1].split("## Protocol limit")[0]
+    assert "not comparable between protocols" in section
+    assert section.index("| no tool call | 3 | 2 |") < section.index(r"| bad | args | 1 | 1 |")\| args | 1 | 1 |")
+    assert "1 runs have no stored reasons" in section
+    assert "| x |" not in section

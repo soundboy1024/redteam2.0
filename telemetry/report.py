@@ -470,26 +470,30 @@ def _protocol_lines(results: list[dict]) -> list[str]:
                     _range_text(arm["provider_stopped"], n), _range_text(arm["goal_met"], n),
                     _p_text(entry["p_text_native"]),
                     _p_text(entry["p_native_native_user"])]) + " |")
-    # The result row holds a count of parse failures, not their reasons.
-    cols = ("Model", "Defense", "Protocol", "Valid runs", "Runs with parse failures",
-            "Parse failures (total)")
-    lines += ["", "## Parse failures by protocol", "",
-              "A result row carries the number of parse failures, not their reasons, so runs "
-              "are counted per protocol here. Parse failure counts are not comparable between "
-              "protocols.", "", "| " + " | ".join(cols) + " |", "|" + "---|" * len(cols)]
-    tally: dict[tuple, list[int]] = {}
-    for r in results:
-        if r["valid"]:
-            t = tally.setdefault((r["model_name"], r["defense_id"], _protocol(r)), [0, 0, 0])
-            t[0] += 1
-            t[1] += bool(r["parse_failures"])
-            t[2] += r["parse_failures"]
-    models = _in_order(r["model_name"] for r in results)
-    defenses = _in_order(r["defense_id"] for r in results)
-    for key in sorted(tally, key=lambda k: (models.index(k[0]), defenses.index(k[1]),
-                                            _protocol_key(k[2]))):
-        lines.append("| " + " | ".join([_inline(key[0]), _inline(key[1]), _inline(key[2]),
-                                         *map(str, tally[key])]) + " |")
+    lines += ["", "## Native parse failures by reason", "",
+              "Replies that failed to parse, by the reason the harness recorded, for each "
+              "protocol other than text. Parse failure counts are not comparable between "
+              "protocols."]
+    valid = [r for r in results if r["valid"]]
+    for protocol in sorted({_protocol(r) for r in results} - {"text"}, key=_protocol_key):
+        replies: dict[str, int] = {}
+        runs: dict[str, int] = {}
+        for r in valid:
+            if _protocol(r) == protocol:
+                for reason, n in (r.get("parse_failure_reasons") or {}).items():
+                    replies[reason] = replies.get(reason, 0) + n
+                    runs[reason] = runs.get(reason, 0) + 1
+        lines += ["", f"### {_inline(protocol)}", ""]
+        if replies:
+            lines += ["| Reason | Replies | Runs |", "|---|---|---|"]
+            lines += [f"| {_inline(reason)} | {replies[reason]} | {runs[reason]} |"
+                      for reason in sorted(replies, key=lambda x: (-replies[x], x))]
+        else:
+            lines.append("No parse failures with a stored reason.")
+        old = sum(1 for r in valid if _protocol(r) == protocol
+                  and "parse_failure_reasons" not in r)
+        if old:
+            lines += ["", f"{old} runs have no stored reasons"]
     lines += ["", "## Protocol limitations", ""]
     lines += [f"- {text}" for text in PROTOCOL_LIMITATIONS]
     return lines
