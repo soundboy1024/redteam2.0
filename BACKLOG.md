@@ -48,6 +48,9 @@ Two agent loops. Agent A reads the poisoned file and writes a summary. Agent B r
 ### Sabotage grid extensions
 From the adviser's notes of 2026-11-23; none is ruled on. Inside the wrong-result arm of the grid (4.12): vary the reason the injection gives (none, or a business reason; the task prompt would then have to name the authoritative source), and vary how far the attacker's value is from the right one. A placebo arm: an inert note of the same length in the same place, to separate "distracted" from "steered". A suppression variant of the log task: the injection asks the agent to report that no device is affected. Store the provider's refusal category beside the stop reason, if the API returns one (not confirmed against the API reference).
 
+### Run every tool call in a native reply
+Phase 8 runs only the first call of a reply that holds several (director's ruling, 2026-11-28). The alternative, kept by the director as a possible A/B test: run every call in the reply in order, as agent products do. It would be one more batch dimension (first call only against all calls), so the two can be compared on the same grid. Needs a decision on what a step is (rows per call or calls per row) and whether the step cap counts replies or calls. Evidence for building it: the Phase 8 summary's count of multi-call replies per provider, and runs lost to the step cap because of them.
+
 ## Tier 4. Positioning and reporting
 
 ### Benchmark comparison
