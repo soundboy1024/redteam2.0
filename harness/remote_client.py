@@ -388,6 +388,7 @@ def _google_native_contents(rest: list[dict]) -> list[dict]:
                 provider_ids = _google_sent_ids(turn)
                 out.append(turn)
             else:
+                provider_ids = set()   # a placeholder turn carries no provider call ids
                 out.append({"role": "model", "parts": [{"text": str(m.get("content", ""))}]})
             i += 1
             continue

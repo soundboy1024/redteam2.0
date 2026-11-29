@@ -208,8 +208,8 @@ def protocol_problem(models: list[str], protocols: list[str], telemetry: bool,
 
 
 def _protocol_refusal(cfg: dict, models: list[str], protocols: list[str],
-                      telemetry: bool) -> tuple[int, str] | None:
-    """protocol_problem with the real Ollama check, as (exit code, message), or None."""
+                      telemetry: bool) -> str | None:
+    """protocol_problem with the real Ollama check: the refusal message, or None."""
     asked = []
 
     def asks(model: str) -> bool:
@@ -218,8 +218,8 @@ def _protocol_refusal(cfg: dict, models: list[str], protocols: list[str],
     try:
         problem = protocol_problem(models, protocols, telemetry, asks)
     except ollama_client.OllamaError as exc:
-        return 2, f"could not ask Ollama whether {asked[-1]} can use tools: {exc}"
-    return None if problem is None else (1, problem)
+        return f"could not ask Ollama whether {asked[-1]} can use tools: {exc}"
+    return problem
 
 
 def _tools_json(protocol: str) -> str | None:
@@ -788,12 +788,6 @@ def _fail(message: str) -> int:
     return 1
 
 
-def _refuse(code: int, message: str) -> int:
-    """_fail with a chosen exit code."""
-    print(f"error: {message}", file=sys.stderr)
-    return code
-
-
 def _key_defect(key: str | None) -> str | None:
     """What is wrong with a key's shape, or None. Never repeats the value."""
     if not key:
@@ -914,7 +908,7 @@ def main(argv: list[str] | None = None) -> int:
         return _fail(problem)
     refusal = _protocol_refusal(cfg, models, protocols, telemetry)
     if refusal:
-        return _refuse(*refusal)
+        return _fail(refusal)
     batch_id = args.batch_id or _utc_stamp()
     given = list(sys.argv[1:] if argv is None else argv)
     command = ["run_eval.py", *(a for a in given if a != "--plan")]
@@ -967,7 +961,7 @@ def _resume_main(cfg: dict, args, floor: float, every: int) -> int:
         return _fail(problem)
     refusal = _protocol_refusal(cfg, prep.models, prep.protocols, prep.telemetry)
     if refusal:
-        return _refuse(*refusal)
+        return _fail(refusal)
     low = memory_problem(prep.models, floor, free_memory_bytes)
     if low:
         return _fail(f"{low}; the batch was not resumed")

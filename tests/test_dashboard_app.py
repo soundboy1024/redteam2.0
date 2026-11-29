@@ -243,6 +243,15 @@ def test_no_page_uses_unsafe_html():
         assert "components.v1" not in source, name
 
 
+def test_no_file_under_dashboard_contains_unsafe_allow_html():
+    """Final review S-7: every file, not only the three pages above (archive.py among them)."""
+    files = [p for p in (ROOT / "dashboard").rglob("*")
+             if p.is_file() and "__pycache__" not in p.parts]
+    assert any(p.name == "archive.py" for p in files)
+    for p in files:
+        assert b"unsafe_allow_html" not in p.read_bytes(), p
+
+
 def test_started_message_shows_console_path_as_code(app_env, monkeypatch):
     # a bare "results\_console\x.log" in markdown loses the backslash before the underscore
     monkeypatch.setattr(control, "start_batch", lambda *a, **k: None)

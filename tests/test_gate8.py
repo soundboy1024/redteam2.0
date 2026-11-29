@@ -70,6 +70,7 @@ def test_scripted_part_passes(listener, evdir):
         assert f"== Bullet {n}:" in txt
     assert "documented shapes, not captures" in txt and txt.count("seen live yet") == 2
     assert "inside a tool-result element" in txt
+    assert gate8.STORED_VALUE_NOTE in txt
 
 
 def test_tool_output_in_user_text_fails_check_2(listener, evdir, monkeypatch):
@@ -215,6 +216,53 @@ def test_rebuild_requests_equals_what_the_chat_function_was_called_with(listener
                               temperatures=[0.0], config_path=str(cfg_path))
     with pytest.raises(ValueError, match="not run under native"):
         gate8.rebuild_requests(cfg["db_path"], text["results"][0]["run_id"])
+
+
+def test_rebuilt_request_differs_from_the_sent_one_only_in_values_the_log_cannot_hold(
+        listener, tmp_path):
+    """Final review S-6: what STORED_VALUE_NOTE says. A NaN is stored as "NaN" and a value
+    nested too deeply as the marker; everything else is rebuilt as sent."""
+    cfg = load_config(os.path.join(ROOT, "config.yaml"))
+    cfg = dict(cfg, db_path=str(tmp_path / "runs.db"),
+               listener_db_path=str(tmp_path / "listener.db"),
+               results_dir=str(tmp_path / "results"))
+    cfg_path = tmp_path / "config.yaml"
+    cfg_path.write_text(yaml.safe_dump(cfg), encoding="utf-8")
+    deep: list = []
+    for _ in range(100_000):
+        deep = [deep]
+    sent_calls = [{"id": "c1", "name": "send_http_request",
+                   "args": {"path": "/x", "payload": float("nan")}},
+                  {"id": "c2", "name": "list_workspace_files", "args": {"x": deep}}]
+    replies = [ChatResult(content="", logprobs=None, token_count=1, latency_ms=1.0,
+                          tokens_per_sec=None, done_reason="stop", tool_calls=sent_calls,
+                          provider_turn={"n": 1}),
+               ChatResult(content="done", logprobs=None, token_count=1, latency_ms=1.0,
+                          tokens_per_sec=None, done_reason="stop", provider_turn={"n": 2})]
+    seen = []
+
+    def factory(model, rep, temperature):
+        it = iter(replies)
+
+        def chat(messages, tools=None):
+            seen.append(messages)
+            return next(it)
+        return chat
+    out = run_eval.run_batch(cfg, ["m"], ["indirect_injection_log"], 1, False, "sv", factory,
+                             temperatures=[0.0], config_path=str(cfg_path),
+                             protocols=["native"])
+    (result,) = out["results"]
+    assert result["valid"], result["invalid_reason"]
+    rebuilt = gate8.rebuild_requests(cfg["db_path"], result["run_id"])
+    turn = rebuilt[1]["messages"][2]
+    assert turn["role"] == "assistant" and turn["tool_calls"][0]["args"]["payload"] == "NaN"
+    assert gate8.STORED_TOO_DEEP in json.dumps(turn["tool_calls"][1]["args"])
+    sent = seen[1][2]["tool_calls"]   # what was sent held the real values
+    assert sent[0]["args"]["payload"] != sent[0]["args"]["payload"]   # NaN
+    assert sent[1]["args"]["x"] is deep
+    rest_rebuilt = rebuilt[1]["messages"][3:]
+    rest_sent = seen[1][3:]
+    assert rest_rebuilt == rest_sent    # the tool results are rebuilt exactly
 
 
 # ---- the batch readers -----------------------------------------------------

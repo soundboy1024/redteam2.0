@@ -39,7 +39,8 @@ from dashboard import data  # noqa: E402
 from harness import ollama_client, remote_client  # noqa: E402
 from harness.agent_loop import (CUT_OFF_REASON, EXTRA_CALLS_NOTE,  # noqa: E402
                                 LATER_CALL_ERROR, NATIVE_EMPTY_PLACEHOLDER, NATIVE_STUB,
-                                PROVIDER_REJECTED, _native_turns_after_run, _tool_result,
+                                PROVIDER_REJECTED, STORED_TOO_DEEP,
+                                _native_turns_after_run, _tool_result,
                                 _user, native_corrective_message)
 from harness.ollama_client import ChatResult  # noqa: E402
 from rt_config import load_config  # noqa: E402
@@ -544,6 +545,12 @@ def rebuild_requests(db_path: str, run_id: str) -> list[dict]:
 
 NORMALISATIONS = ("A JSON round trip of both sides: the log stores JSON, so a tuple is "
                   "compared as a list.",)
+# What the run log cannot give back exactly (harness/agent_loop.py _stored_json).
+STORED_VALUE_NOTE = ("Not a normalisation, a limit of the log: a NaN or Infinity in a call's "
+                     "arguments is stored as a string (\"NaN\", \"Infinity\"), and a value "
+                     "nested too deeply to store as the marker "
+                     f"{STORED_TOO_DEEP!r}, so a request rebuilt from the log differs from "
+                     "the one sent in that value.")
 
 
 def normalised(value):
@@ -709,6 +716,7 @@ def bullet_2(ev: Evidence, ctx: dict) -> list[str]:
         bodies, problems = _bodies_from_log(ev, ctx, p, "native")
         failed += problems + _placement(ev, p, "native", bodies)
     out(ev, "Normalisations before comparing: " + " ".join(NORMALISATIONS))
+    out(ev, STORED_VALUE_NOTE)
     return failed
 
 

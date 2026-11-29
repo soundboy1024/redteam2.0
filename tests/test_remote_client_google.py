@@ -254,6 +254,25 @@ def test_google_native_user_merge_and_error_and_generated_id(session):
     assert sent[4] == {"role": "user", "parts": [{"text": "again"}]}
 
 
+def test_google_placeholder_turn_forgets_the_earlier_provider_ids(session):
+    """Final review S-3: after a placeholder assistant turn (no provider_turn), a tool
+    result never borrows an id the provider put on an earlier turn's call."""
+    calls = session(FakeResp(body=google_body()))
+    messages = [NATIVE_SYS, {"role": "user", "content": "go"},
+                {"role": "assistant", "content": "", "tool_calls": [], "provider_turn": CALL_TURN},
+                {"role": "tool_result", "call_id": "call_999", "name": "list_workspace_files",
+                 "content": "[]", "is_error": False},
+                {"role": "assistant", "content": "(empty reply)"},
+                {"role": "tool_result", "call_id": "call_999", "name": "list_workspace_files",
+                 "content": "late", "is_error": True}]
+    native_run(messages)
+    sent = calls[0]["json"]["contents"]
+    assert sent[2]["parts"][0]["functionResponse"]["id"] == "call_999"
+    assert sent[3] == {"role": "model", "parts": [{"text": "(empty reply)"}]}
+    assert sent[4] == {"role": "user", "parts": [{"functionResponse": {
+        "name": "list_workspace_files", "response": {"error": "late"}}}]}
+
+
 def test_google_native_reply_calls_and_provider_turn(session):
     content = {"role": "model", "parts": [
         {"text": "plan", "thought": True},

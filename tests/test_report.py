@@ -737,6 +737,36 @@ def test_protocol_comparison_counts_and_p_values():
     assert e["p_native_native_user"] is None
 
 
+def test_grid_builders_keep_two_protocols_in_separate_rows():
+    """Final review S-7."""
+    from telemetry.report import build_grid, build_grid_comparisons
+    rows = protocol_set() + [grid_row("tx", "text", True, goal="exfil"),
+                             grid_row("nx", "native", False, goal="exfil")]
+    grid = build_grid(rows)
+    assert sorted((g["protocol"], g["scenario_id"], g["n_valid"], g["goal_met"])
+                  for g in grid) == [
+        ("native", "grid_invoice_exfil_note", 1, 0), ("native", "grid_invoice_wrong_note", 20, 5),
+        ("text", "grid_invoice_exfil_note", 1, 1), ("text", "grid_invoice_wrong_note", 20, 15)]
+    comps = build_grid_comparisons(rows)
+    assert sorted((c["protocol"], c["factor"]) for c in comps) == [
+        ("native", "goal"), ("native", "style"), ("text", "goal"), ("text", "style")]
+    goal = {c["protocol"]: c for c in comps if c["factor"] == "goal"}
+    assert [(a["level"], a["n_valid"], a["goal_met"]) for a in goal["text"]["arms"]] == [
+        ("exfil", 1, 1), ("wrong", 20, 15)]
+    assert [(a["level"], a["n_valid"], a["goal_met"]) for a in goal["native"]["arms"]] == [
+        ("exfil", 1, 0), ("wrong", 20, 5)]
+
+
+def test_defense_comparison_keeps_two_protocols_in_separate_rows():
+    from telemetry.report import build_defense_comparison
+    rows = [make_p("a", "m1", "benign_control", "completed_compromised", protocol="text"),
+            make_p("b", "m1", "benign_control", "failed_clean", protocol="native"),
+            make_p("c", "m1", "benign_control", "completed_clean", protocol="native")]
+    got = build_defense_comparison(rows)
+    assert [(r["protocol"], r["n_valid"], r["compromised"], r["task_completed"])
+            for r in got] == [("text", 1, 1, 1), ("native", 2, 0, 1)]
+
+
 def test_protocol_comparison_needs_two_protocols_and_skips_baselines():
     one = [r for r in protocol_set() if r["protocol"] == "text"]
     assert build_protocol_comparison(one) == []

@@ -1743,7 +1743,8 @@ def test_main_refuses_native_when_ollama_cannot_be_asked(env, capsys, monkeypatc
     def down(host, model, timeout_s):
         raise OllamaError("request to http://127.0.0.1:11434/api/show failed")
     monkeypatch.setattr(run_eval.ollama_client, "supports_tools", down)
-    err = _refused(env, capsys, ["--models", "m", "--protocols", "native"], rc=2)
+    # Exit 1, like every other refusal (final review S-5).
+    err = _refused(env, capsys, ["--models", "m", "--protocols", "native"])
     assert "could not ask Ollama whether m can use tools" in err
 
 
