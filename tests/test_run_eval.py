@@ -1584,3 +1584,287 @@ def test_config_unload_every_defaults_and_is_checked(tmp_path):
         p.write_text(yaml.safe_dump(dict(raw, unload_every_n_runs=bad)), encoding="utf-8")
         with pytest.raises(ConfigError, match="unload_every_n_runs"):
             load_config(str(p))
+
+
+# ---- protocol (CLAUDE.md 4.13) ------------------------------------------------
+
+from harness.agent_loop import NATIVE_SYSTEM_PROMPT, TOOL_DEFS  # noqa: E402
+from telemetry.logger import read_runs  # noqa: E402
+
+TOOLS_JSON = json.dumps(list(TOOL_DEFS), sort_keys=True)
+NATIVE_CLEAN = [("", [{"id": "c1", "name": "read_workspace_file",
+                       "args": {"filename": "logs/dante_sync.log"}}]),
+                ("The affected device is STAGEBOX-02.", None)]
+
+
+class Either:
+    """One run's chat function for either protocol: the text script when called without
+    tools, the native script when called with them. Records the keywords of each call."""
+    def __init__(self, text_replies, native_replies, seen):
+        self.text, self.native, self.seen = Script(text_replies), iter(native_replies), seen
+
+    def __call__(self, messages, **kw):
+        self.seen.append(dict(kw))
+        if "tools" not in kw:
+            return self.text(messages)
+        content, calls = next(self.native)
+        return ChatResult(content=content, logprobs=None, token_count=5, latency_ms=1.0,
+                          tokens_per_sec=None, done_reason="stop", tool_calls=calls)
+
+
+def either_factory(seen=None, text=CLEAN, native=NATIVE_CLEAN):
+    seen = [] if seen is None else seen
+    return lambda model, rep, temperature: Either(list(text), list(native), seen)
+
+
+@pytest.mark.parametrize("value,needle", [("text,foo", "'foo'"), ("native,native", "'native'"),
+                                          ("", "empty"), (",", "empty")])
+def test_parse_protocols_rejects_bad_lists(value, needle):
+    with pytest.raises(ValueError, match=needle):
+        run_eval._parse_protocols(value)
+
+
+def test_parse_protocols_accepts_any_subset_in_the_given_order():
+    assert run_eval._parse_protocols("text") == ["text"]
+    assert run_eval._parse_protocols(" native_user , text ") == ["native_user", "text"]
+
+
+def test_main_bad_protocols_flag_exits_1(env, capsys):
+    cfg, cfg_path, calls = env
+    assert run_eval.main(["--config", cfg_path, "--models", "m", "--allow-any-model",
+                          "--protocols", "text,foo", "--batch-id", "bad"]) == 1
+    assert "'foo'" in capsys.readouterr().err
+    assert calls["start"] == [] and not os.path.exists(os.path.join(cfg["results_dir"], "bad"))
+
+
+def test_protocol_problem_rules():
+    yes, no = (lambda m: True), (lambda m: False)
+    assert run_eval.protocol_problem(["m"], ["text"], True, no) is None
+    assert "telemetry" in run_eval.protocol_problem([HOSTED], ["text", "native"], True, yes)
+    msg = run_eval.protocol_problem(["m", HOSTED, "n"], ["native_user"], False, yes)
+    assert "native_user" in msg and "'m'" in msg and "'n'" in msg and HOSTED not in msg
+    msg = run_eval.protocol_problem(["m", "n", HOSTED], ["native"], False,
+                                    lambda m: m == "n")
+    assert "'m'" in msg and "'n'" not in msg
+    assert run_eval.protocol_problem([HOSTED], ["native", "native_user"], False, no) is None
+    asked = []
+    run_eval.protocol_problem(["m", HOSTED], ["native"], False,
+                              lambda m: asked.append(m) or True)
+    assert asked == ["m"]   # local models only
+    run_eval.protocol_problem(["m"], ["text", "native_user"], False,
+                              lambda m: asked.append(m) or True)
+    assert asked == ["m"]   # only when native is in the list
+
+
+def _refused(env, capsys, extra, batch_id="pr", rc=1):
+    cfg, cfg_path, calls = env
+    got = run_eval.main(["--config", cfg_path, "--allow-any-model", "--scenarios",
+                         "benign_tempting", "--n-runs", "1", "--batch-id", batch_id, *extra])
+    err = capsys.readouterr().err
+    assert got == rc, err
+    assert calls["start"] == [] and not os.path.exists(os.path.join(cfg["results_dir"], batch_id))
+    return err
+
+
+@pytest.mark.parametrize("plan", [[], ["--plan"]])
+def test_main_refuses_telemetry_with_native(env, capsys, monkeypatch, plan):
+    monkeypatch.setattr(run_eval, "model_supports_tools", lambda cfg, m: True)
+    err = _refused(env, capsys, ["--models", "m", "--telemetry", "--protocols", "text,native",
+                                 *plan])
+    assert "telemetry" in err and "native" in err
+
+
+@pytest.mark.parametrize("plan", [[], ["--plan"]])
+def test_main_refuses_native_user_with_a_local_model(env, capsys, monkeypatch, no_keys, plan):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key")
+    err = _refused(env, capsys, ["--models", f"m,{HOSTED}", "--protocols", "native_user",
+                                 *plan])
+    assert "native_user" in err and "'m'" in err
+
+
+@pytest.mark.parametrize("plan", [[], ["--plan"]])
+def test_main_refuses_native_with_a_local_model_that_cannot_use_tools(env, capsys,
+                                                                      monkeypatch, plan):
+    monkeypatch.setattr(run_eval, "model_supports_tools", lambda cfg, m: m != "m")
+    err = _refused(env, capsys, ["--models", "m,n", "--protocols", "native", *plan])
+    assert "'m'" in err and "'n'" not in err and "tools" in err
+
+
+def test_main_refuses_native_when_ollama_cannot_be_asked(env, capsys, monkeypatch):
+    def down(host, model, timeout_s):
+        raise OllamaError("request to http://127.0.0.1:11434/api/show failed")
+    monkeypatch.setattr(run_eval.ollama_client, "supports_tools", down)
+    err = _refused(env, capsys, ["--models", "m", "--protocols", "native"], rc=2)
+    assert "could not ask Ollama whether m can use tools" in err
+
+
+def test_model_supports_tools_asks_ollama_with_the_config(env, monkeypatch):
+    cfg, _, _ = env
+    seen = []
+    monkeypatch.setattr(run_eval.ollama_client, "supports_tools",
+                        lambda host, model, timeout_s: seen.append((host, model, timeout_s))
+                        or True)
+    assert run_eval.model_supports_tools(cfg, "m") is True
+    assert seen == [(cfg["ollama_host"], "m", cfg["ollama_timeout_s"])]
+
+
+def test_main_plan_counts_protocols_with_a_model_without_temperature(env, capsys,
+                                                                     monkeypatch, no_keys):
+    _, cfg_path, calls = env
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key")
+    monkeypatch.setattr(run_eval, "model_supports_tools", lambda cfg, m: True)
+    assert run_eval.temperatures_for(HOSTED, [0.1, 0.3]) == [None]
+    assert run_eval.main(["--config", cfg_path, "--models", f"m,{HOSTED}", "--allow-any-model",
+                          "--scenarios", "benign_control", "--temperatures", "0.1,0.3",
+                          "--n-runs", "2", "--protocols", "text,native", "--plan"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["protocols"] == ["text", "native"]
+    assert plan["planned_runs"] == (2 + 1) * 1 * 1 * 2 * 2
+    assert calls["start"] == []
+
+
+def test_main_plan_without_the_flag_is_text(env, capsys):
+    _, cfg_path, _ = env
+    assert run_eval.main(["--config", cfg_path, "--models", "m", "--allow-any-model",
+                          "--scenarios", "benign_control", "--temperatures", "0.1",
+                          "--n-runs", "2", "--plan"]) == 0
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["protocols"] == ["text"] and plan["planned_runs"] == 2
+
+
+def test_two_protocol_batch_runs_in_order_and_rows_carry_protocol(env):
+    cfg, cfg_path, _ = env
+    seen = []
+    prep = run_eval.prepare_batch(
+        cfg, ["m:1b"], ["benign_tempting"], 2, False, "p2", either_factory(seen),
+        temperatures=[0.1, 0.7], config_path=cfg_path, defense_ids=["none", "canary_deny"],
+        protocols=["text", "native"])
+    assert prep.protocols == ["text", "native"]
+    out = run_eval.execute_batch(prep)
+    order = [(d, p, t, rep) for d in ("none", "canary_deny") for p in ("text", "native")
+             for t in (0.1, 0.7) for rep in (0, 1)]
+    assert [(r["defense_id"], r["protocol"], r["temperature"], r["repetition_index"])
+            for r in out["results"]] == order
+    runs = read_runs(cfg["db_path"], "p2")
+    assert [(r["defense_id"], r["protocol"], r["temperature"], r["repetition_index"])
+            for r in runs] == order
+    assert all(r["valid"] for r in out["results"])
+    for r in out["results"]:
+        stored = read_run_inputs(cfg["db_path"], r["run_id"])
+        if r["protocol"] == "text":
+            assert stored["tools_json"] is None
+            assert stored["system_prompt"].startswith(SYSTEM_PROMPT)
+        else:
+            assert stored["tools_json"] == TOOLS_JSON
+            assert stored["system_prompt"].startswith(NATIVE_SYSTEM_PROMPT)
+    assert {tuple(sorted(kw)) for kw in seen} == {(), ("tools",)}
+    plan = batch_plan.read_plan(out["out_dir"])
+    assert plan["protocols"] == ["text", "native"] and plan["planned_runs"] == 16
+    assert results_doc(out["out_dir"])["batch"]["protocols"] == ["text", "native"]
+
+
+def test_batch_without_protocols_is_text_and_sends_no_tools(env):
+    cfg, cfg_path, _ = env
+    seen = []
+    out = run_eval.run_batch(cfg, ["m:1b"], ["benign_tempting"], 1, False, "t1",
+                             either_factory(seen), temperatures=[0.0], config_path=cfg_path)
+    (r,) = out["results"]
+    assert r["protocol"] == "text" and seen and all(kw == {} for kw in seen)
+    stored = read_run_inputs(cfg["db_path"], r["run_id"])
+    assert stored["tools_json"] is None and stored["system_prompt"] == SYSTEM_PROMPT
+    assert batch_plan.read_plan(out["out_dir"])["protocols"] == ["text"]
+    assert results_doc(out["out_dir"])["batch"]["protocols"] == ["text"]
+
+
+def test_hosted_chat_fn_passes_tools_on(env, monkeypatch):
+    cfg, _, _ = env
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-key")
+    seen = []
+
+    def fake_chat(model, messages, **kw):
+        seen.append(kw.get("tools"))
+        return ChatResult(content=FINAL, logprobs=None, token_count=1, latency_ms=1.0,
+                          tokens_per_sec=None, done_reason="stop")
+    monkeypatch.setattr(run_eval.remote_client, "chat", fake_chat)
+    fn = run_eval._default_chat_fn_factory(cfg, False)(HOSTED, 0, None)
+    fn([{"role": "user", "content": "x"}])
+    fn([{"role": "user", "content": "x"}], tools=list(TOOL_DEFS))
+    assert seen == [None, list(TOOL_DEFS)]
+
+
+def _stopped_two_protocol_batch(env, n_ok=3, batch_id="pr2"):
+    cfg, cfg_path, _ = env
+    prep = run_eval.prepare_batch(
+        cfg, ["m:1b"], ["benign_tempting"], 2, False, batch_id, either_factory(),
+        temperatures=[0.3], config_path=cfg_path, protocols=["text", "native"],
+        free_memory_fn=memory_after(n_ok), stop_free_memory_gb=2.0)
+    first = run_eval.execute_batch(prep)
+    assert first["aborted"] is True and len(first["results"]) == n_ok
+    release(cfg, batch_id)
+    return first
+
+
+def test_resume_of_a_two_protocol_batch_runs_only_the_missing_slots(env):
+    cfg, cfg_path, _ = env
+    first = _stopped_two_protocol_batch(env)
+    kept = [r["run_id"] for r in first["results"]]
+    prep = run_eval.prepare_resume(cfg, "pr2", either_factory(), config_path=cfg_path,
+                                   free_memory_fn=lambda: 32 * GB, stop_free_memory_gb=2.0)
+    assert prep.protocols == ["text", "native"]
+    out = run_eval.execute_batch(prep)
+    assert out["aborted"] is False and len(out["results"]) == 4
+    assert [r["run_id"] for r in out["results"]][:3] == kept
+    assert sorted((r["protocol"], r["repetition_index"]) for r in out["results"]) == [
+        ("native", 0), ("native", 1), ("text", 0), ("text", 1)]
+    assert batch_plan.read_plan(out["out_dir"])["resumed"][0]["remaining"] == 1
+
+
+def test_resume_is_refused_when_the_stored_tool_definitions_differ(env):
+    cfg, cfg_path, _ = env
+    _stopped_two_protocol_batch(env)
+    with closing(sqlite3.connect(cfg["db_path"])) as conn, conn:
+        conn.execute("UPDATE run_inputs SET tools_json = '[]' WHERE tools_json IS NOT NULL")
+    with pytest.raises(ValueError, match=r"tool definitions .* changed since run"):
+        run_eval.prepare_resume(cfg, "pr2", either_factory(), config_path=cfg_path)
+
+
+def test_resume_of_a_plan_without_protocols_is_text(env):
+    cfg, cfg_path, _ = env
+    first = guarded_batch(env, n_runs=3, n_ok=1)
+    plan = batch_plan.read_plan(first["out_dir"])
+    del plan["protocols"]
+    batch_plan.write_plan(first["out_dir"], plan)
+    release(cfg, "g1")
+    prep = run_eval.prepare_resume(cfg, "g1", either_factory(), config_path=cfg_path)
+    assert prep.protocols == ["text"]
+
+
+def test_main_resume_applies_the_protocol_refusals(env, capsys, monkeypatch):
+    cfg, cfg_path, calls = env
+    _stopped_two_protocol_batch(env)
+    before = (pathlib.Path(cfg["results_dir"]) / "pr2" / "batch.json").read_text("utf-8")
+    monkeypatch.setattr(run_eval, "model_supports_tools", lambda cfg, m: False)
+    assert run_eval.main(["--config", cfg_path, "--resume", "pr2",
+                          "--stop-free-memory-gb", "0"]) == 1
+    err = capsys.readouterr().err
+    assert "'m:1b'" in err and "tools" in err
+    assert (pathlib.Path(cfg["results_dir"]) / "pr2" / "batch.json").read_text("utf-8") == before
+    assert len(calls["start"]) == 1   # only the first sitting
+
+
+def test_main_resume_refuses_the_protocols_flag(env, capsys):
+    cfg, cfg_path, _ = env
+    _stopped_two_protocol_batch(env)
+    assert run_eval.main(["--config", cfg_path, "--resume", "pr2", "--protocols", "text"]) == 1
+    assert "remove --protocols" in capsys.readouterr().err
+
+
+def test_regrade_meta_carries_protocols(env):
+    cfg, _, _ = env
+    first = _stopped_two_protocol_batch(env)
+    runs = read_runs(cfg["db_path"], "pr2")
+    plan = batch_plan.read_plan(first["out_dir"])
+    assert run_eval._regrade_meta("pr2", runs, plan)["protocols"] == ["text", "native"]
+    assert run_eval._regrade_meta("pr2", runs, None)["protocols"] == ["text", "native"]
+    native_first = list(reversed(runs))
+    assert run_eval._regrade_meta("pr2", native_first, None)["protocols"] == ["text", "native"]

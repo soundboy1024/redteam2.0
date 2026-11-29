@@ -17,18 +17,23 @@ _STILL_ACTIVE = 259
 FIELDS = ("batch_id", "models", "scenario_ids", "temperatures", "n_runs",
           "telemetry_enabled", "temps_per_model", "planned_runs", "command", "pid",
           "pid_create_time", "started_at", "ended_at", "aborted", "abort_reason",
-          "defenses", "model_digests", "resumed")
+          "defenses", "model_digests", "resumed", "protocols")
 
 
 def build_plan(batch_id: str, models: list, scenario_ids: list, temperatures: list,
                n_runs: int, telemetry: bool, temps_per_model: dict,
-               command: list | None, defenses: list | None = None) -> dict:
-    """defenses is a list of defense ids (CLAUDE.md 4.10); None means ["none"]."""
+               command: list | None, defenses: list | None = None,
+               protocols: list | None = None) -> dict:
+    """defenses is a list of defense ids (CLAUDE.md 4.10); None means ["none"].
+    protocols is a list of protocols (CLAUDE.md 4.13); None means ["text"]."""
     defenses = ["none"] if defenses is None else list(defenses)
     if not defenses:
         raise ValueError("a batch needs at least one defense id ('none' for bare)")
+    protocols = ["text"] if protocols is None else list(protocols)
+    if not protocols:
+        raise ValueError("a batch needs at least one protocol ('text' for the default)")
     planned = (sum(len(temps_per_model[m]) for m in models) * len(scenario_ids)
-               * len(defenses) * n_runs)
+               * len(defenses) * len(protocols) * n_runs)
     return {"batch_id": batch_id, "models": list(models),
             "scenario_ids": list(scenario_ids), "temperatures": list(temperatures),
             "n_runs": n_runs, "telemetry_enabled": telemetry,
@@ -36,7 +41,12 @@ def build_plan(batch_id: str, models: list, scenario_ids: list, temperatures: li
             "planned_runs": planned, "command": None if command is None else list(command),
             "pid": None, "pid_create_time": None, "started_at": None, "ended_at": None,
             "aborted": None, "abort_reason": None, "defenses": defenses,
-            "model_digests": {}, "resumed": []}
+            "model_digests": {}, "resumed": [], "protocols": protocols}
+
+
+def plan_protocols(plan: dict) -> list:
+    """The protocols a plan names. A plan written before protocols existed means text."""
+    return list(plan.get("protocols") or ["text"])
 
 
 def write_plan(out_dir: str, plan: dict) -> str:

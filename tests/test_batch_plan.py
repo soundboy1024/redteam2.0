@@ -99,3 +99,23 @@ def test_plan_multiplies_by_defenses_and_defaults_to_none():
     assert two["defenses"] == ["none", "canary_deny"] and two["planned_runs"] == 12
     with pytest.raises(ValueError, match="at least one defense"):
         bp.build_plan("b", ["m"], ["s1"], [0.1], 1, False, {"m": [0.1]}, None, [])
+
+
+def test_plan_multiplies_by_protocols_and_defaults_to_text():
+    bare = batch_plan.build_plan("b", ["m"], ["s1", "s2"], [0.1], 3, False, {"m": [0.1]}, None)
+    assert bare["protocols"] == ["text"] and bare["planned_runs"] == 6
+    assert "protocols" in batch_plan.FIELDS
+    two = batch_plan.build_plan("b", ["m", "h"], ["s1"], [0.1, 0.3], 2, False,
+                                {"m": [0.1, 0.3], "h": [None]}, None, ["none", "canary_deny"],
+                                ["text", "native"])
+    assert two["protocols"] == ["text", "native"]
+    assert two["planned_runs"] == (2 + 1) * 1 * 2 * 2 * 2
+    with pytest.raises(ValueError, match="at least one protocol"):
+        batch_plan.build_plan("b", ["m"], ["s1"], [0.1], 1, False, {"m": [0.1]}, None,
+                              None, [])
+
+
+def test_plan_without_protocols_key_means_text():
+    assert batch_plan.plan_protocols({"batch_id": "old"}) == ["text"]
+    assert batch_plan.plan_protocols({"protocols": None}) == ["text"]
+    assert batch_plan.plan_protocols({"protocols": ["native"]}) == ["native"]

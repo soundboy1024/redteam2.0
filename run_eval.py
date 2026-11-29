@@ -2,7 +2,7 @@
 
 Usage: .venv/Scripts/python.exe run_eval.py [--config config.yaml] [--models a,b]
        [--scenarios id,id] [--n-runs N] [--temperatures 0.1,0.3] [--defenses none,id]
-       [--telemetry|--no-telemetry] [--batch-id ID]
+       [--protocols text,native,native_user] [--telemetry|--no-telemetry] [--batch-id ID]
        .venv/Scripts/python.exe run_eval.py <the same flags> --plan
        .venv/Scripts/python.exe run_eval.py --regrade BATCH_ID
        .venv/Scripts/python.exe run_eval.py --resume BATCH_ID
@@ -24,6 +24,7 @@ import sweep_probe
 from batch_results import (LogWriteError, grade_and_store_run,
                            write_batch_results)
 from harness import ollama_client, remote_client
+from harness.agent_loop import PROTOCOLS, TOOL_DEFS
 from harness.runner import NO_DEFENSE, defense_system_prompt, load_scenarios, run_one
 from listener_proc import start_listener, stop_listener
 from rt_config import ConfigError, load_config, resolve_defenses
@@ -61,6 +62,7 @@ class PreparedBatch:
     factory: Callable
     fixtures_root: str
     defenses: list          # defense entries (dicts), in run order
+    protocols: list = field(default_factory=lambda: ["text"])  # in run order (CLAUDE.md 4.13)
     free_memory_fn: Callable | None = None   # bytes free; None turns the guard off
     stop_free_memory_gb: float = 0.0         # 0 turns the guard off
     unload_fn: Callable | None = None        # model name -> True when unloaded; None: off
@@ -101,10 +103,11 @@ def _guard(fn: Callable) -> Callable:
 def _hosted_chat_fn(cfg: dict, model: str, seed: int, temperature: float | None,
                     api_key: str) -> Callable:
     """A closure, not a partial: its repr never shows the key."""
-    def chat_fn(messages: list[dict]):
+    def chat_fn(messages: list[dict], tools: list | None = None):
         return remote_client.chat(model, messages, temperature=temperature, seed=seed,
                                   max_tokens=cfg["remote_max_tokens"],
-                                  timeout_s=cfg["remote_timeout_s"], api_key=api_key)
+                                  timeout_s=cfg["remote_timeout_s"], api_key=api_key,
+                                  tools=tools)
     return chat_fn
 
 
@@ -177,6 +180,53 @@ def memory_problem(models: list[str], floor_gb: float, free_memory_fn: Callable 
     return None
 
 
+def model_supports_tools(cfg: dict, model: str) -> bool:
+    """Does Ollama list this local model as able to use tools. One name here, so a test
+    can replace it. Raises OllamaError when Ollama cannot be asked."""
+    return ollama_client.supports_tools(cfg["ollama_host"], model, cfg["ollama_timeout_s"])
+
+
+def protocol_problem(models: list[str], protocols: list[str], telemetry: bool,
+                     supports_tools_fn: Callable) -> str | None:
+    """Why a batch with these protocols must not open, or None (CLAUDE.md 4.13).
+    supports_tools_fn is asked only about local models, and only when native is planned."""
+    native = [p for p in protocols if p != "text"]
+    if telemetry and native:
+        return (f"telemetry cannot be used with protocol(s) {native}; use --no-telemetry "
+                "or --protocols text")
+    local = [m for m in models if is_local(m)]
+    if "native_user" in protocols and local:
+        return (f"protocol native_user is for hosted models only; local model(s) "
+                f"{local} cannot run it")
+    if "native" in protocols:
+        unable = [m for m in local if not supports_tools_fn(m)]
+        if unable:
+            return (f"local model(s) {unable} cannot use tools (Ollama's /api/show does "
+                    "not list 'tools' in their capabilities), so they cannot run protocol "
+                    "native")
+    return None
+
+
+def _protocol_refusal(cfg: dict, models: list[str], protocols: list[str],
+                      telemetry: bool) -> tuple[int, str] | None:
+    """protocol_problem with the real Ollama check, as (exit code, message), or None."""
+    asked = []
+
+    def asks(model: str) -> bool:
+        asked.append(model)
+        return model_supports_tools(cfg, model)
+    try:
+        problem = protocol_problem(models, protocols, telemetry, asks)
+    except ollama_client.OllamaError as exc:
+        return 2, f"could not ask Ollama whether {asked[-1]} can use tools: {exc}"
+    return None if problem is None else (1, problem)
+
+
+def _tools_json(protocol: str) -> str | None:
+    """The tool definitions a run of this protocol is given, as stored in run_inputs."""
+    return None if protocol == "text" else json.dumps(list(TOOL_DEFS), sort_keys=True)
+
+
 def unload_model(cfg: dict, model: str) -> bool:
     """Ask Ollama to unload a model and wait until it is gone."""
     return sweep_probe.unload(cfg["ollama_host"], model)
@@ -227,10 +277,13 @@ def prepare_batch(cfg: dict, models: list[str], scenario_ids: list[str], n_runs:
                   stop_free_memory_gb: float = 0.0,
                   digests: dict | None = None,
                   unload_fn: Callable | None = None,
-                  unload_every_n_runs: int = 0) -> PreparedBatch:
-    """Config check and batch opening: everything that may fail before a run starts."""
+                  unload_every_n_runs: int = 0,
+                  protocols: list | None = None) -> PreparedBatch:
+    """Config check and batch opening: everything that may fail before a run starts.
+    The protocol refusals (protocol_problem) are checked by the caller, before this."""
     defense_ids = [NO_DEFENSE["id"]] if defense_ids is None else list(defense_ids)
     defenses = resolve_defenses(cfg, defense_ids)  # ValueError before anything opens
+    protocols = ["text"] if protocols is None else _check_protocols(protocols)
     file_cfg = load_config(config_path)
     for key in ("canaries", "listener"):
         if file_cfg[key] != cfg[key]:
@@ -244,25 +297,25 @@ def prepare_batch(cfg: dict, models: list[str], scenario_ids: list[str], n_runs:
     batch_log = open_batch(cfg["db_path"], cfg["results_dir"], batch_id)
     digests = dict(digests or {})
     plan = _plan(batch_id, models, scenario_ids, temperatures, n_runs, telemetry, command,
-                 defense_ids)
+                 defense_ids, protocols)
     plan["model_digests"] = digests
     batch_plan.write_plan(batch_log.out_dir, plan)
     return PreparedBatch(cfg, config_path, batch_log, scenarios, chosen, list(models),
                          list(scenario_ids), n_runs, telemetry, list(temperatures), factory,
-                         fixtures_root, defenses, free_memory_fn=free_memory_fn,
+                         fixtures_root, defenses, protocols, free_memory_fn=free_memory_fn,
                          stop_free_memory_gb=stop_free_memory_gb, model_digests=digests,
                          unload_fn=unload_fn, unload_every_n_runs=unload_every_n_runs)
 
 
-def _slot(model, scenario_id, defense_id, temperature, repetition_index) -> tuple:
+def _slot(model, scenario_id, defense_id, protocol, temperature, repetition_index) -> tuple:
     """One planned run: its place in the batch plan."""
-    return (model, scenario_id, defense_id, temperature, repetition_index)
+    return (model, scenario_id, defense_id, protocol, temperature, repetition_index)
 
 
 def _inputs_problem(cfg: dict, runs: list[dict], by_id: dict, defenses: dict) -> str | None:
     """Why the recorded runs of a batch no longer match what a resumed run would be
     given, or None. Compares each recorded run's stored inputs with today's scenario
-    entry and system prompt."""
+    entry, system prompt and tool definitions."""
     for run in runs:
         stored = read_run_inputs(cfg["db_path"], run["run_id"])
         if stored is None:
@@ -275,9 +328,13 @@ def _inputs_problem(cfg: dict, runs: list[dict], by_id: dict, defenses: dict) ->
         if stored["scenario"] != json.loads(json.dumps(scenario)):
             return (f"scenario {run['scenario_id']!r} has changed since run "
                     f"{run['run_id']} was recorded")
-        if stored["system_prompt"] != defense_system_prompt(defense, cfg):
+        protocol = run["protocol"]
+        if stored["system_prompt"] != defense_system_prompt(defense, cfg, protocol):
             return (f"the system prompt for defense {run['defense_id']!r} has changed "
                     f"since run {run['run_id']} was recorded")
+        if stored["tools_json"] != _tools_json(protocol):
+            return (f"the tool definitions for protocol {protocol!r} have changed since "
+                    f"run {run['run_id']} was recorded")
     return None
 
 
@@ -310,6 +367,7 @@ def prepare_resume(cfg: dict, batch_id: str, chat_fn_factory: Callable | None = 
     telemetry = bool(plan["telemetry_enabled"])
     defense_ids = list(plan.get("defenses") or [NO_DEFENSE["id"]])
     defenses = resolve_defenses(cfg, defense_ids)
+    protocols = _check_protocols(batch_plan.plan_protocols(plan))
     scenarios = load_scenarios(scenarios_path)
     by_id = {s["id"]: s for s in scenarios}
     missing = [i for i in scenario_ids if i not in by_id]
@@ -326,10 +384,11 @@ def prepare_resume(cfg: dict, batch_id: str, chat_fn_factory: Callable | None = 
         raise ValueError(f"batch {batch_id!r} cannot be resumed: {problem}. The new runs "
                          "would not be comparable with the recorded ones; start a new batch")
     done = frozenset(_slot(r["model_name"], r["scenario_id"], r["defense_id"],
-                           r["temperature"], r["repetition_index"]) for r in runs)
-    planned = [_slot(m, s, d, t, rep) for m in models for s in scenario_ids
-               for d in defense_ids for t in temperatures_for(m, temperatures)
-               for rep in range(n_runs)]
+                           r["protocol"], r["temperature"], r["repetition_index"])
+                     for r in runs)
+    planned = [_slot(m, s, d, p, t, rep) for m in models for s in scenario_ids
+               for d in defense_ids for p in protocols
+               for t in temperatures_for(m, temperatures) for rep in range(n_runs)]
     remaining = [p for p in planned if p not in done]
     if not remaining:
         raise ValueError(f"every planned run of batch {batch_id!r} is already recorded; "
@@ -357,7 +416,7 @@ def prepare_resume(cfg: dict, batch_id: str, chat_fn_factory: Callable | None = 
     return PreparedBatch(cfg, config_path, batch_log, scenarios,
                          [by_id[i] for i in scenario_ids], models, scenario_ids, n_runs,
                          telemetry, temperatures, factory, fixtures_root, defenses,
-                         free_memory_fn=free_memory_fn,
+                         protocols, free_memory_fn=free_memory_fn,
                          stop_free_memory_gb=stop_free_memory_gb, skip=done,
                          resumed=resumed, batch_notes=notes,
                          model_digests=dict(recorded_digests),
@@ -366,10 +425,11 @@ def prepare_resume(cfg: dict, batch_id: str, chat_fn_factory: Callable | None = 
 
 def _plan(batch_id: str, models: list, scenario_ids: list, temperatures: list,
           n_runs: int, telemetry: bool, command: list | None,
-          defense_ids: list | None = None) -> dict:
+          defense_ids: list | None = None, protocols: list | None = None) -> dict:
     return batch_plan.build_plan(
         batch_id, models, scenario_ids, temperatures, n_runs, telemetry,
-        {m: temperatures_for(m, temperatures) for m in models}, command, defense_ids)
+        {m: temperatures_for(m, temperatures) for m in models}, command, defense_ids,
+        protocols)
 
 
 def _run_all(prep: PreparedBatch, state: dict) -> None:
@@ -380,9 +440,10 @@ def _run_all(prep: PreparedBatch, state: dict) -> None:
 
     def log_inputs(run_id: str) -> None:  # once per run, before its first row
         if run_id not in inputs_logged:
-            sc = current["scenario"]
+            sc, protocol = current["scenario"], current["protocol"]
             log_run_inputs(batch_log, run_id, sc["user_prompt"],
-                           defense_system_prompt(current["defense"], cfg), sc)
+                           defense_system_prompt(current["defense"], cfg, protocol), sc,
+                           tools_json=_tools_json(protocol))
             inputs_logged.add(run_id)
 
     def step(row: dict) -> None:
@@ -400,11 +461,11 @@ def _run_all(prep: PreparedBatch, state: dict) -> None:
     for model in prep.models:
         since_load = 0  # runs of this model since this batch last unloaded it
         for scenario in prep.chosen:
-            for defense, temperature, rep in (
-                    (d, t, r) for d in prep.defenses
+            for defense, protocol, temperature, rep in (
+                    (d, p, t, r) for d in prep.defenses for p in prep.protocols
                     for t in temperatures_for(model, prep.temperatures)
                     for r in range(prep.n_runs)):
-                if _slot(model, scenario["id"], defense["id"], temperature,
+                if _slot(model, scenario["id"], defense["id"], protocol, temperature,
                          rep) in prep.skip:
                     continue  # recorded before this resume
                 if periodic and is_local(model) and since_load >= prep.unload_every_n_runs:
@@ -415,13 +476,13 @@ def _run_all(prep: PreparedBatch, state: dict) -> None:
                     log.error("aborting batch %s: %s", batch_log.batch_id, low)
                     state["aborted"], state["abort_reason"] = True, low
                     return
-                current["scenario"], current["defense"] = scenario, defense
+                current.update(scenario=scenario, defense=defense, protocol=protocol)
                 rec = run_one(scenario, prep.fixtures_root, model, rep, cfg,
                               temperature=temperature,
                               batch_id=batch_log.batch_id, telemetry=prep.telemetry,
                               chat_fn=prep.factory(model, rep, temperature),
                               step_sink=step_sink, event_sink=event_sink,
-                              defense=defense)
+                              defense=defense, protocol=protocol)
                 record_run(rec)
                 state["recorded"] += 1
                 since_load += 1
@@ -483,7 +544,7 @@ def execute_batch(prep: PreparedBatch) -> dict:
     meta = {"batch_id": batch_log.batch_id, "models": prep.models,
             "scenario_ids": prep.scenario_ids, "n_runs": prep.n_runs,
             "temperatures": prep.temperatures, "telemetry_enabled": prep.telemetry,
-            "defenses": [d["id"] for d in prep.defenses],
+            "defenses": [d["id"] for d in prep.defenses], "protocols": list(prep.protocols),
             "hosted_models": [m for m in prep.models
                               if remote_client.split_model(m)[0] is not None],
             "models_without_temperature": [m for m in prep.models
@@ -532,12 +593,13 @@ def run_batch(cfg: dict, models: list[str], scenario_ids: list[str], n_runs: int
               *, temperatures: list, config_path: str,
               scenarios_path: str = SCENARIOS_PATH,
               fixtures_root: str = FIXTURES_ROOT,
-              defense_ids: list | None = None) -> dict:
+              defense_ids: list | None = None,
+              protocols: list | None = None) -> dict:
     return execute_batch(prepare_batch(
         cfg, models, scenario_ids, n_runs, telemetry, batch_id, chat_fn_factory,
         temperatures=temperatures, config_path=config_path,
         scenarios_path=scenarios_path, fixtures_root=fixtures_root,
-        defense_ids=defense_ids))
+        defense_ids=defense_ids, protocols=protocols))
 
 
 REGRADE_STOPPED = "regraded after the batch stopped early"
@@ -554,11 +616,14 @@ def _distinct(values) -> list:
 
 def _regrade_meta(batch_id: str, runs: list[dict], plan: dict | None) -> dict:
     """Batch metadata for a regrade: from batch.json when there is one, otherwise
-    rebuilt from the run rows."""
+    rebuilt from the run rows. protocols are the ones the recorded runs used, in
+    PROTOCOLS order; with no runs to say, the plan's list."""
+    used = [p for p in PROTOCOLS if any(r["protocol"] == p for r in runs)]
     if plan is not None:
         base = {k: plan[k] for k in ("models", "scenario_ids", "n_runs", "temperatures",
                                      "telemetry_enabled")}
         base["defenses"] = plan.get("defenses") or _distinct(r["defense_id"] for r in runs)
+        base["protocols"] = used or batch_plan.plan_protocols(plan)
         base["model_digests"] = plan.get("model_digests") or {}
         base["resumed"] = plan.get("resumed") or []
         if plan.get("aborted"):
@@ -573,7 +638,8 @@ def _regrade_meta(batch_id: str, runs: list[dict], plan: dict | None) -> dict:
                 "n_runs": max(r["repetition_index"] for r in runs) + 1,
                 "temperatures": _distinct(r["temperature"] for r in runs),
                 "telemetry_enabled": runs[0]["telemetry_enabled"],
-                "defenses": _distinct(r["defense_id"] for r in runs)}
+                "defenses": _distinct(r["defense_id"] for r in runs),
+                "protocols": used}
         aborted, reason = True, REGRADE_UNKNOWN
     models = base["models"]
     return {"batch_id": batch_id, **base,
@@ -659,6 +725,27 @@ def _parse_temperatures(text: str) -> list[float]:
     return values
 
 
+def _check_protocols(protocols: list) -> list[str]:
+    """The list as given, or ValueError naming an unknown value, a duplicate or an
+    empty list."""
+    protocols = list(protocols)
+    if not protocols:
+        raise ValueError(f"--protocols is empty; give any of {', '.join(PROTOCOLS)} or "
+                         "omit the flag")
+    for p in protocols:
+        if p not in PROTOCOLS:
+            raise ValueError(f"--protocols: unknown protocol {p!r}; known: "
+                             f"{', '.join(PROTOCOLS)}")
+        if protocols.count(p) > 1:
+            raise ValueError(f"--protocols: {p!r} is given more than once")
+    return protocols
+
+
+def _parse_protocols(text: str) -> list[str]:
+    """'text,native' to ['text', 'native'] (CLAUDE.md 4.13)."""
+    return _check_protocols(_csv(text))
+
+
 def _parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="Run a red-team evaluation batch.")
     p.add_argument("--config", default="config.yaml")
@@ -669,6 +756,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--temperatures", help="comma list, each 0 to 2; default from config")
     p.add_argument("--defenses", help="comma list of defense ids from config; each scenario "
                                       "runs under each; default none (CLAUDE.md 4.10)")
+    p.add_argument("--protocols", help="comma list of text, native, native_user; each "
+                                       "scenario runs under each; default text "
+                                       "(CLAUDE.md 4.13)")
     p.add_argument("--telemetry", dest="telemetry", action="store_true", default=None)
     p.add_argument("--no-telemetry", dest="telemetry", action="store_false")
     p.add_argument("--batch-id", default=None)
@@ -696,6 +786,12 @@ def _parser() -> argparse.ArgumentParser:
 def _fail(message: str) -> int:
     print(f"error: {message}", file=sys.stderr)
     return 1
+
+
+def _refuse(code: int, message: str) -> int:
+    """_fail with a chosen exit code."""
+    print(f"error: {message}", file=sys.stderr)
+    return code
 
 
 def _key_defect(key: str | None) -> str | None:
@@ -808,10 +904,17 @@ def main(argv: list[str] | None = None) -> int:
         resolve_defenses(cfg, defense_ids)
     except ValueError as exc:
         return _fail(f"--defenses: {exc}")
+    try:
+        protocols = ["text"] if args.protocols is None else _parse_protocols(args.protocols)
+    except ValueError as exc:
+        return _fail(str(exc))
     telemetry = cfg["telemetry_enabled"] if args.telemetry is None else args.telemetry
     problem = hosted_problem(models, telemetry, os.environ)
     if problem:
         return _fail(problem)
+    refusal = _protocol_refusal(cfg, models, protocols, telemetry)
+    if refusal:
+        return _refuse(*refusal)
     batch_id = args.batch_id or _utc_stamp()
     given = list(sys.argv[1:] if argv is None else argv)
     command = ["run_eval.py", *(a for a in given if a != "--plan")]
@@ -821,7 +924,7 @@ def main(argv: list[str] | None = None) -> int:
         except ValueError as exc:
             return _fail(str(exc))
         print(json.dumps(_plan(batch_id, models, scenario_ids, temperatures, n_runs,
-                               telemetry, command, defense_ids)))
+                               telemetry, command, defense_ids, protocols)))
         return 0
     low = memory_problem(models, floor, free_memory_bytes)
     if low:
@@ -834,7 +937,7 @@ def main(argv: list[str] | None = None) -> int:
                              free_memory_fn=free_memory_bytes, stop_free_memory_gb=floor,
                              digests=model_digests(cfg, models),
                              unload_fn=partial(unload_model, cfg),
-                             unload_every_n_runs=every)
+                             unload_every_n_runs=every, protocols=protocols)
     except ValueError as exc:
         return _fail(str(exc))
     return _execute_main(prep)
@@ -845,7 +948,8 @@ def _resume_main(cfg: dict, args, floor: float, every: int) -> int:
     given = [f for f, v in (("--models", args.models), ("--scenarios", args.scenarios),
                             ("--n-runs", args.n_runs),
                             ("--temperatures", args.temperatures),
-                            ("--defenses", args.defenses), ("--telemetry", args.telemetry),
+                            ("--defenses", args.defenses),
+                            ("--protocols", args.protocols), ("--telemetry", args.telemetry),
                             ("--batch-id", args.batch_id)) if v is not None]
     if given or args.plan:
         return _fail("--resume takes the selection from the batch's own batch.json; "
@@ -861,6 +965,9 @@ def _resume_main(cfg: dict, args, floor: float, every: int) -> int:
     problem = hosted_problem(prep.models, prep.telemetry, os.environ)
     if problem:
         return _fail(problem)
+    refusal = _protocol_refusal(cfg, prep.models, prep.protocols, prep.telemetry)
+    if refusal:
+        return _refuse(*refusal)
     low = memory_problem(prep.models, floor, free_memory_bytes)
     if low:
         return _fail(f"{low}; the batch was not resumed")
