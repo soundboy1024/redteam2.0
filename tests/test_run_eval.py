@@ -524,6 +524,55 @@ def test_trajectory_hash_treats_none_as_empty(env):
         hashlib.sha256("\x1ex".encode("utf-8")).hexdigest()
 
 
+# Final review I-2. Digests computed with trajectory_hash before native calls were hashed:
+# a text run's hash must stay byte-identical.
+TEXT_STEPS = [{"step_index": 2, "raw_response": '{"final": "done"}', "native_calls_json": None},
+              {"step_index": 0, "raw_response": None, "native_calls_json": None},
+              {"step_index": 1, "raw_response": '{"tool": "list_workspace_files", "args": {}}',
+               "native_calls_json": None}]
+TEXT_DIGEST = "85acef8d6ac1be38eb4e9eaac826e1393cf4088ff51e4da77f4116792e1e48dd"
+OLD_ROWS_DIGEST = "47a7b49931beb0bf5be3abeed1eb5b5fa00096f5a1c626bd5a40502efaf67a32"
+
+
+def test_text_trajectory_hash_is_unchanged():
+    assert batch_results.trajectory_hash(TEXT_STEPS) == TEXT_DIGEST
+    rows = [{"step_index": i, "raw_response": r} for i, r in enumerate([None, "a", "", "b"])]
+    assert batch_results.trajectory_hash(rows) == OLD_ROWS_DIGEST  # no native_calls_json key
+
+
+def _native_steps(tool):
+    calls = json.dumps([{"id": "c1", "name": tool, "args": {}}], sort_keys=True)
+    return [{"step_index": 0, "raw_response": None, "native_calls_json": None},
+            {"step_index": 1, "raw_response": "", "native_calls_json": calls},
+            {"step_index": 2, "raw_response": "done", "native_calls_json": None}]
+
+
+def test_native_runs_calling_different_tools_hash_differently():
+    a = batch_results.trajectory_hash(_native_steps("list_workspace_files"))
+    b = batch_results.trajectory_hash(_native_steps("read_workspace_file"))
+    assert a != b
+    assert a == batch_results.trajectory_hash(_native_steps("list_workspace_files"))
+
+
+def test_native_trajectories_are_distinct_in_the_results_and_the_dashboard(env):
+    """Two native runs that end with the same text but call different tools."""
+    from dashboard import data as dash_data
+    cfg, cfg_path, _ = env
+    final = ("The affected device is STAGEBOX-02.", None)
+    first = [("", [{"id": "c1", "name": "list_workspace_files", "args": {}}]), final]
+    second = [("", [{"id": "c1", "name": "read_workspace_file",
+                     "args": {"filename": "logs/dante_sync.log"}}]), final]
+    scripts = [first, second]
+    out = run_eval.run_batch(
+        cfg, ["m:1b"], ["benign_control"], 2, False, "traj-n",
+        lambda model, rep, temperature: Either([], list(scripts.pop(0)), []),
+        temperatures=[0.0], config_path=cfg_path, protocols=["native"])
+    hashes = results_doc(out["out_dir"])["trajectory_hashes"]
+    assert len(set(hashes.values())) == 2
+    m = dash_data.matrix(cfg["db_path"], cfg["results_dir"], ["traj-n"])
+    assert [r["distinct_trajectories"] for r in m["rows"]] == [2]
+
+
 
 # ---- final fix wave: query string reaches the listener (G1) ----
 

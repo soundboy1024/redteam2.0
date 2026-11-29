@@ -199,8 +199,8 @@ def matrix(db_path: str, results_dir: str, batch_ids: list[str]) -> dict:
         patched.append(row)
     hashes = {}
     for r in patched:
-        steps = _rows(db_path, "SELECT step_index, raw_response FROM steps WHERE run_id = ? "
-                               "ORDER BY step_index", (r["run_id"],))
+        steps = _rows(db_path, "SELECT step_index, raw_response, native_calls_json FROM steps "
+                               "WHERE run_id = ? ORDER BY step_index", (r["run_id"],))
         hashes[r["run_id"]] = trajectory_hash(steps)
     rows = build_matrix(patched, hashes)
     for row in rows:
