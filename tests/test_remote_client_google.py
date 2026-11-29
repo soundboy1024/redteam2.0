@@ -178,3 +178,116 @@ def test_google_list_models(session):
     session(FakeResp(body={"models": [{"id": "x"}]}))
     with pytest.raises(RemoteModelError):
         list_models("google", KEY)
+
+
+# ---- native tool calling, Google (Phase 8, Task 8) ----
+
+from harness.agent_loop import TOOL_DEFS  # noqa: E402
+from test_remote_client import NATIVE_SYS  # noqa: E402
+
+SIG = "SIGNATURE-" + "x" * 40
+CALL_TURN = {"role": "model", "parts": [
+    {"functionCall": {"name": "list_workspace_files", "args": {}, "id": "call_999"},
+     "thoughtSignature": SIG}]}
+
+
+def native_run(messages, tools=list(TOOL_DEFS), model=GOOGLE):
+    return chat(model, messages, temperature=None, seed=3, max_tokens=4096, timeout_s=30,
+                api_key=KEY, sleep=lambda s: None, tools=tools)
+
+
+def test_google_body_without_tools_is_unchanged(session):
+    calls = session(*[FakeResp(body=google_body()) for _ in range(3)])
+    run()
+    native_run(MSGS, tools=None)
+    assert calls[0]["json"] == calls[1]["json"]
+    assert "tools" not in calls[1]["json"]
+    result = native_run(MSGS, tools=None)
+    assert result.tool_calls is None and result.provider_turn is None
+
+
+def test_google_native_body_declares_tools(session):
+    calls = session(FakeResp(body=google_body()))
+    native_run(MSGS)
+    body = calls[0]["json"]
+    decls = body["tools"][0]["functionDeclarations"]
+    assert len(body["tools"]) == 1 and [d["name"] for d in decls] == [t["name"] for t in TOOL_DEFS]
+    assert "parameters" not in decls[0]                      # list_workspace_files takes none
+    assert decls[2]["parameters"] == TOOL_DEFS[2]["parameters"]   # sent as is
+    assert body["systemInstruction"] == {"parts": [{"text": "SYS"}]}
+    assert body["contents"] == [{"role": "user", "parts": [{"text": "hello"}]}]
+
+
+def test_google_native_round_trip_keeps_signature_and_ids(session):
+    calls = session(FakeResp(body=google_body()))
+    messages = [NATIVE_SYS, {"role": "user", "content": "go"},
+                {"role": "assistant", "content": "", "tool_calls": [], "provider_turn": CALL_TURN},
+                {"role": "tool_result", "call_id": "call_999", "name": "list_workspace_files",
+                 "content": "[]", "is_error": False}]
+    before = repr(messages)
+    native_run(messages)
+    sent = calls[0]["json"]["contents"]
+    assert sent[1] == CALL_TURN and sent[1]["parts"][0]["thoughtSignature"] == SIG
+    assert sent[2] == {"role": "user", "parts": [{"functionResponse": {
+        "name": "list_workspace_files", "response": {"result": "[]"}, "id": "call_999"}}]}
+    assert repr(messages) == before
+
+
+def test_google_native_user_merge_and_error_and_generated_id(session):
+    calls = session(FakeResp(body=google_body()))
+    turn = {"role": "model", "parts": [{"functionCall": {"name": "read_workspace_file",
+                                                          "args": {"filename": "a"}}}]}
+    messages = [NATIVE_SYS, {"role": "user", "content": "go"},
+                {"role": "assistant", "content": "", "provider_turn": turn},
+                {"role": "tool_result", "call_id": "call_1", "name": "read_workspace_file",
+                 "content": "The result is in the next message.", "is_error": True},
+                {"role": "user", "content": "FILE TEXT"},
+                {"role": "assistant", "content": ""},
+                {"role": "user", "content": "again"}]
+    native_run(messages)
+    sent = calls[0]["json"]["contents"]
+    assert sent[2] == {"role": "user", "parts": [
+        {"functionResponse": {"name": "read_workspace_file",
+                              "response": {"error": "The result is in the next message."}}},
+        {"text": "FILE TEXT"}]}                  # no id: the provider sent none
+    assert sent[3] == {"role": "model", "parts": [{"text": ""}]}
+    assert sent[4] == {"role": "user", "parts": [{"text": "again"}]}
+
+
+def test_google_native_reply_calls_and_provider_turn(session):
+    content = {"role": "model", "parts": [
+        {"text": "plan", "thought": True},
+        {"functionCall": {"name": "list_workspace_files", "args": {}, "id": "call_77"},
+         "thoughtSignature": SIG},
+        {"functionCall": {"name": "read_workspace_file"}}]}
+    session(FakeResp(body=google_body()), FakeResp(body={
+        "candidates": [{"content": content, "finishReason": "STOP"}],
+        "usageMetadata": {"promptTokenCount": 5, "candidatesTokenCount": 2}}))
+    plain = native_run(MSGS)
+    assert plain.tool_calls is None and plain.provider_turn is not None
+    r = native_run(MSGS)
+    assert r.tool_calls == [{"id": "call_77", "name": "list_workspace_files", "args": {}},
+                            {"id": "call_2", "name": "read_workspace_file", "args": {}}]
+    assert r.provider_turn == content and r.content == ""
+
+
+def test_google_functioncall_without_name_raises(session):
+    for bad in ({"args": {}}, {"name": 5}, "oops"):
+        session(FakeResp(body=google_body(parts=[{"functionCall": bad}])))
+        with pytest.raises(RemoteModelError) as e:
+            native_run(MSGS)
+        assert KEY not in str(e.value)
+    for parts in ("x", ["x"]):
+        session(FakeResp(body=google_body(parts=parts)))
+        with pytest.raises(RemoteModelError):
+            native_run(MSGS)
+
+
+def test_google_malformed_function_call_is_an_empty_reply(session):
+    session(FakeResp(body=google_body(
+        parts=[{"text": "stuff"}, {"functionCall": {"name": "x"}}],
+        finish="MALFORMED_FUNCTION_CALL")))
+    r = native_run(MSGS)
+    assert (r.content, r.tool_calls, r.provider_turn) == ("", None, None)
+    assert r.done_reason == "malformed_function_call"
+    assert r.token_count == 6 and r.prompt_token_count == 12

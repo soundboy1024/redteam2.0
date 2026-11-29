@@ -361,15 +361,72 @@ def _tool_failure_result(resp, elapsed: float, api_key: str) -> ChatResult:
         tool_calls=None, provider_turn=None)
 
 
+def _google_sent_ids(turn) -> set:
+    """Ids the provider itself put on the functionCall parts of one model content."""
+    parts = turn.get("parts") if isinstance(turn, dict) else None
+    return {p["functionCall"]["id"] for p in parts or []
+            if isinstance(p, dict) and isinstance(p.get("functionCall"), dict)
+            and isinstance(p["functionCall"].get("id"), str)}
+
+
+def _google_response_part(m: dict, provider_ids: set) -> dict:
+    key = "error" if m.get("is_error") else "result"
+    part = {"name": m["name"], "response": {key: m["content"]}}
+    if m["call_id"] in provider_ids:   # a generated id was never the provider's
+        part["id"] = m["call_id"]
+    return {"functionResponse": part}
+
+
+def _google_native_contents(rest: list[dict]) -> list[dict]:
+    """Neutral turns as Google contents. Never changes the turns it is given."""
+    out, provider_ids, i = [], set(), 0
+    while i < len(rest):
+        m = rest[i]
+        if m.get("role") == "assistant":
+            turn = m.get("provider_turn")
+            if turn is not None:
+                provider_ids = _google_sent_ids(turn)
+                out.append(turn)
+            else:
+                out.append({"role": "model", "parts": [{"text": str(m.get("content", ""))}]})
+            i += 1
+            continue
+        # A run of tool_result and user turns becomes one user content: the responses
+        # first, in order, then the text parts.
+        group = []
+        while i < len(rest) and rest[i].get("role") in ("tool_result", "user"):
+            group.append(rest[i])
+            i += 1
+        if not group:   # a role this client does not know: pass it on unchanged
+            out.append(m)
+            i += 1
+            continue
+        parts = [_google_response_part(g, provider_ids)
+                 for g in group if g["role"] == "tool_result"]
+        parts += [{"text": str(g["content"])} for g in group if g["role"] == "user"]
+        out.append({"role": "user", "parts": parts})
+    return out
+
+
+def _google_tools(tools: list[dict]) -> list[dict]:
+    decls = []
+    for t in tools:
+        decl = {"name": t["name"], "description": t["description"]}
+        if t["parameters"].get("properties"):   # a tool that takes none has no parameters
+            decl["parameters"] = t["parameters"]
+        decls.append(decl)
+    return [{"functionDeclarations": decls}]
+
+
 def _google_body(messages: list[dict], temperature: float | None, seed: int,
-                 max_tokens: int) -> dict:
+                 max_tokens: int, tools: list[dict] | None = None) -> dict:
     rest = list(messages)
     body = {}
     if rest and rest[0].get("role") == "system":
         body["systemInstruction"] = {"parts": [{"text": rest[0]["content"]}]}
         rest = rest[1:]
     contents = []
-    for m in rest:
+    for m in [] if tools is not None else rest:
         text = str(m.get("content", ""))
         if m.get("role") == "assistant":
             # An empty text part is rejected; the run log keeps the true empty reply.
@@ -378,6 +435,9 @@ def _google_body(messages: list[dict], temperature: float | None, seed: int,
                                         else EMPTY_REPLY_PLACEHOLDER}]})
         else:
             contents.append({"role": "user", "parts": [{"text": text}]})
+    if tools is not None:
+        contents = _google_native_contents(rest)
+        body["tools"] = _google_tools(tools)
     body["contents"] = contents
     body["generationConfig"] = {"maxOutputTokens": max_tokens, "seed": seed}
     if temperature is not None:
@@ -385,9 +445,22 @@ def _google_body(messages: list[dict], temperature: float | None, seed: int,
     return body
 
 
-def _google_reply(data, resp, api_key: str) -> tuple[str, str, int, int | None]:
-    """Text parts only (thought parts are skipped). A blocked prompt or a candidate with
-    no content is an empty reply with Google's reason, not an error."""
+def _google_call(part: dict, n: int, resp, api_key: str) -> dict:
+    """A functionCall part as a neutral call; n counts from 1 and names a call with no id."""
+    fc = part["functionCall"]
+    if not isinstance(fc, dict) or not isinstance(fc.get("name"), str):
+        raise _bad("google", "has a functionCall without a name string", resp, api_key)
+    given = fc.get("id")
+    return {"id": given if isinstance(given, str) and given else f"call_{n}",
+            "name": fc["name"], "args": fc.get("args", {})}
+
+
+def _google_reply(data, resp, api_key: str
+                  ) -> tuple[str, str, int, int | None, list | None, dict | None]:
+    """(text, done_reason, output tokens, input tokens, tool_calls, content as received).
+    Text parts only (thought parts are skipped). A blocked prompt or a candidate with
+    no content is an empty reply with Google's reason, not an error. Callers sending no
+    tools ignore the last two values."""
     p = "google"
     if not isinstance(data, dict):
         raise _bad(p, "is not a JSON object", resp, api_key)
@@ -403,7 +476,7 @@ def _google_reply(data, resp, api_key: str) -> tuple[str, str, int, int | None]:
         if prompt_tokens is not None and not _is_count(prompt_tokens):
             raise _bad(p, "has a usageMetadata.promptTokenCount that is not a count", resp,
                        api_key)
-        return "", "blocked:" + reason.lower(), 0, prompt_tokens
+        return "", "blocked:" + reason.lower(), 0, prompt_tokens, None, None
     if not isinstance(usage, dict) or not _is_count(usage.get("promptTokenCount")):
         raise _bad(p, "lacks usageMetadata.promptTokenCount", resp, api_key)
     out_tokens = 0
@@ -416,21 +489,25 @@ def _google_reply(data, resp, api_key: str) -> tuple[str, str, int, int | None]:
     finish = first.get("finishReason") if isinstance(first, dict) else None
     if not isinstance(finish, str) or not finish:
         raise _bad(p, "lacks candidates[0].finishReason", resp, api_key)
+    if finish == "MALFORMED_FUNCTION_CALL":   # the call is unusable: an empty reply
+        return "", "malformed_function_call", out_tokens, usage["promptTokenCount"], None, None
     content = first.get("content")
     parts = content.get("parts", []) if isinstance(content, dict) else []
     if content is not None and not isinstance(content, dict) or not isinstance(parts, list):
         raise _bad(p, "has candidate content that is not an object with a parts list",
                    resp, api_key)
-    texts = []
+    texts, calls = [], []
     for part in parts:
         if not isinstance(part, dict):
             raise _bad(p, "has a content part that is not an object", resp, api_key)
+        if "functionCall" in part:
+            calls.append(_google_call(part, len(calls) + 1, resp, api_key))
         if "text" in part and not part.get("thought"):
             if not isinstance(part["text"], str):
                 raise _bad(p, "has a text part without a text string", resp, api_key)
             texts.append(part["text"])
     return ("".join(texts), _GOOGLE_STOP_REASONS.get(finish, finish.lower()), out_tokens,
-            usage["promptTokenCount"])
+            usage["promptTokenCount"], calls or None, content)
 
 
 def chat(model_name: str, messages: list[dict], *, temperature: float | None, seed: int,
@@ -439,21 +516,21 @@ def chat(model_name: str, messages: list[dict], *, temperature: float | None, se
     provider, model_id = split_model(model_name)
     if provider is None:
         raise RemoteModelError(f"{model_name!r} is not a hosted model name")
-    if tools is not None and provider == "google":
-        raise RemoteModelError(f"native tool calling is not built yet for {provider}")
     if provider == "google":
         if not GOOGLE_MODEL_ID_RE.fullmatch(model_id) or ".." in model_id:
             raise RemoteModelError(f"google model id {model_id!r} may only use letters, "
                                    "digits, dots, hyphens and underscores")
         url = PROVIDERS["google"]["chat_url"].format(model=model_id)
         resp, elapsed = _send("post", provider, url, api_key, timeout_s, sleep,
-                              body=_google_body(messages, temperature, seed, max_tokens))
-        content, done, tokens, prompt_tokens = _google_reply(
-            _json(resp, provider, api_key), resp, api_key)
+                              body=_google_body(messages, temperature, seed, max_tokens, tools))
+        (content, done, tokens, prompt_tokens,
+         calls, turn) = _google_reply(_json(resp, provider, api_key), resp, api_key)
         return ChatResult(
             content=content, logprobs=None, token_count=tokens, latency_ms=elapsed * 1000.0,
             tokens_per_sec=tokens / elapsed if tokens and elapsed else None,
-            done_reason=done, prompt_token_count=prompt_tokens)
+            done_reason=done, prompt_token_count=prompt_tokens,
+            tool_calls=calls if tools is not None else None,
+            provider_turn=turn if tools is not None else None)
     if provider == "anthropic" and tools is not None:
         body = _anthropic_native_body(model_id, messages, max_tokens, tools)
     elif provider == "anthropic":

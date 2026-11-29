@@ -550,14 +550,6 @@ def test_anthropic_native_key_echo_is_scrubbed(session):
     assert KEY not in str(e.value)
 
 
-def test_tools_not_built_for_google(session):
-    calls = session()
-    with pytest.raises(RemoteModelError, match="native tool calling is not built yet for"):
-        native_chat([NATIVE_SYS, {"role": "user", "content": "x"}],
-                    model="google/gemini-3.8-flash")
-    assert calls == []
-
-
 # ---- native tool calling, Groq and Cerebras (Phase 8, Task 7) ----
 
 OPENAI_MODELS = ["groq/some-model", "cerebras/some-model"]
