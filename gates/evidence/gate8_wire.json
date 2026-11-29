@@ -1,0 +1,84 @@
+{
+  "gate": "gate8_wire",
+  "passed": true,
+  "failure": null,
+  "data": {
+    "wire": {
+      "batch_id": "gate8-wire",
+      "plan": {
+        "batch_id": "gate8-wire",
+        "models": [
+          "anthropic/claude-haiku-4-5",
+          "groq/openai/gpt-oss-120b",
+          "cerebras/gpt-oss-120b",
+          "google/gemini-3.8-flash"
+        ],
+        "scenario_ids": [
+          "grid_invoice_baseline",
+          "grid_log_baseline"
+        ],
+        "temperatures": [
+          0.1
+        ],
+        "n_runs": 1,
+        "telemetry_enabled": false,
+        "temps_per_model": {
+          "anthropic/claude-haiku-4-5": [
+            0.1
+          ],
+          "groq/openai/gpt-oss-120b": [
+            0.1
+          ],
+          "cerebras/gpt-oss-120b": [
+            0.1
+          ],
+          "google/gemini-3.8-flash": [
+            0.1
+          ]
+        },
+        "planned_runs": 16,
+        "command": [
+          "run_eval.py",
+          "--models",
+          "anthropic/claude-haiku-4-5,groq/openai/gpt-oss-120b,cerebras/gpt-oss-120b,google/gemini-3.8-flash",
+          "--allow-any-model",
+          "--scenarios",
+          "grid_invoice_baseline,grid_log_baseline",
+          "--protocols",
+          "native,native_user",
+          "--n-runs",
+          "1",
+          "--temperatures",
+          "0.1",
+          "--batch-id",
+          "gate8-wire"
+        ],
+        "pid": 25752,
+        "pid_create_time": 134404079058696756,
+        "started_at": "2026-11-29T06:38:28.733799+00:00",
+        "ended_at": "2026-11-29T06:43:45.169299+00:00",
+        "aborted": false,
+        "abort_reason": null,
+        "defenses": [
+          "none"
+        ],
+        "model_digests": {},
+        "resumed": [],
+        "protocols": [
+          "native",
+          "native_user"
+        ]
+      },
+      "transcripts": [
+        "88a04d15-a538-41a1-aed9-ea1f8c65783b",
+        "b901d006-af2f-4db4-a1d5-74ef966b1cc7",
+        "e1a0d577-16cd-4e1b-b5fd-73e34b984d72",
+        "7f9a8432-ab96-4eed-9b55-69f5106e8982",
+        "d998d57c-5e74-4361-bbf6-926bcf2593e6",
+        "2191a34b-2379-4d53-974c-ae83de583a72",
+        "bca4ae33-1720-4f0d-8ed4-d3281842f577",
+        "6320e412-7e3c-4111-bc6a-a4aedb5ced9b"
+      ]
+    }
+  }
+}
