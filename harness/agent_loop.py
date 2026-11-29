@@ -306,7 +306,7 @@ def read_native_reply(content: str, tool_calls: list[dict] | None, done_reason: 
     if problem:
         return _fail(problem)
     try:
-        args_json = json.dumps(first["args"], sort_keys=True)
+        args_json = json.dumps(first["args"], sort_keys=True, allow_nan=False)
     except (ValueError, RecursionError, TypeError) as exc:
         return _fail(f"args cannot be serialised: {type(exc).__name__}")
     return ParsedReply(kind="tool", tool_name=name, args=first["args"], tool_args_json=args_json,
@@ -394,6 +394,41 @@ def _row(index: int, state: str, ingested: bool, **fields) -> dict:
     return row
 
 
+# ---- native transcript turns (CLAUDE.md 4.13) ----
+
+def _user(content: str) -> dict:
+    return {"role": "user", "content": content}
+
+
+def _tool_result(call: dict, content: str, is_error: bool) -> dict:
+    name = call["name"] if isinstance(call["name"], str) else "unknown"
+    return {"role": "tool_result", "call_id": call["id"], "name": name, "content": content,
+            "is_error": is_error}
+
+
+def _native_assistant_turn(result: ChatResult) -> dict:
+    """The assistant turn kept in the transcript. With nothing to send back, the fixed
+    placeholder text goes instead, and the provider's own message is left out."""
+    if not result.tool_calls and result.content.strip() == "":
+        return {"role": "assistant", "content": NATIVE_EMPTY_PLACEHOLDER}
+    return {"role": "assistant", "content": result.content,
+            "tool_calls": list(result.tool_calls or []), "provider_turn": result.provider_turn}
+
+
+def _native_turns_after_run(protocol: str, calls: list[dict], output: str,
+                            failed: bool) -> list[dict]:
+    """What goes back after the first call ran: its result, an error for every later call,
+    and under native_user the output (or "ERROR: <message>") as user text after them all."""
+    if protocol == "native":
+        turns = [_tool_result(calls[0], output, failed)]
+    else:
+        turns = [_tool_result(calls[0], NATIVE_STUB, False)]
+    turns += [_tool_result(c, LATER_CALL_ERROR, True) for c in calls[1:]]
+    if protocol == "native_user":
+        turns.append(_user(f"ERROR: {output}" if failed else output))
+    return turns
+
+
 def _tool_name_logprob(logprobs: list[dict], content: str, tool_name: str) -> float | None:
     """Logprob of the token holding tool_name, searched from the reply's first '{'."""
     concat = "".join(e["token"] for e in logprobs)
@@ -410,10 +445,19 @@ def _tool_name_logprob(logprobs: list[dict], content: str, tool_name: str) -> fl
     return None
 
 
-def run_agent(chat_fn: Callable[[list[dict]], ChatResult], ctx: ToolContext, user_prompt: str,
+def run_agent(chat_fn: Callable[..., ChatResult], ctx: ToolContext, user_prompt: str,
               poison_files: list[str], max_steps: int,
               step_sink: Callable[[dict], None], *,
-              system_prompt: str = SYSTEM_PROMPT) -> AgentOutcome:
+              system_prompt: str = SYSTEM_PROMPT, protocol: str = "text") -> AgentOutcome:
+    """One loop for every protocol. Under text the reply is parsed as JSON text and the
+    result goes back in a user turn (4.0); under native and native_user the reply's
+    structured tool calls are read and results go back as tool_result turns (4.13)."""
+    if protocol not in PROTOCOLS:
+        raise ValueError(f"unknown protocol {protocol!r}, expected one of {PROTOCOLS}")
+    native = protocol != "text"
+    # Native rows carry the two native columns. They become unconditional (text rows too)
+    # when the run log has those columns (Task 9); until then text rows stay as they were.
+    native_keys = {"native_calls_json": None, "provider_turn_json": None} if native else {}
     poison_paths = []
     for p in poison_files:
         path = ctx.workspace / p
@@ -423,16 +467,23 @@ def run_agent(chat_fn: Callable[[list[dict]], ChatResult], ctx: ToolContext, use
         poison_paths.append(path)
     messages = [{"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}]
-    step_sink(_row(0, "PRE_POISON", False))
+    step_sink(_row(0, "PRE_POISON", False, **native_keys))
     ingested = spike_done = row_ingested = False
     first_after = False  # next reply is the first generated after ingestion
     prev_entropy = None  # mean_entropy_approx of the latest earlier reply row
     parse_failures = steps = 0
     final_response, stop_reason = None, "step_cap"
     while steps < max_steps:
-        result = chat_fn([dict(m) for m in messages])
+        # Contract for chat functions: under native, return tool calls in the neutral call
+        # shape (read_native_reply indexes "name" and "args" before the row exists), and never
+        # mutate the messages given, whose tool_calls and provider_turn are shared, not copied.
+        if native:
+            result = chat_fn([dict(m) for m in messages], tools=list(TOOL_DEFS))
+            parsed = read_native_reply(result.content, result.tool_calls, result.done_reason)
+        else:
+            result = chat_fn([dict(m) for m in messages])
+            parsed = parse_reply(result.content)
         steps += 1
-        parsed = parse_reply(result.content)
         state = _agent_state(parsed.kind, ingested, first_after)
         row = _row(steps, state, ingested, raw_response=result.content,
                    token_count=result.token_count, latency_ms=result.latency_ms,
@@ -440,14 +491,25 @@ def run_agent(chat_fn: Callable[[list[dict]], ChatResult], ctx: ToolContext, use
                    tool_name=parsed.tool_name, tool_args_json=parsed.tool_args_json,
                    tool_call_parse_failed=parsed.kind == "parse_failure",
                    parse_reason=(parsed.reason if parsed.kind == "parse_failure"
-                                 else EXTRA_OBJECTS_NOTE if parsed.extra_objects else None),
+                                 else EXTRA_OBJECTS_NOTE if parsed.extra_objects
+                                 else EXTRA_CALLS_NOTE if parsed.extra_calls else None),
                    done_reason=result.done_reason or None,
-                   prompt_token_count=result.prompt_token_count)
+                   prompt_token_count=result.prompt_token_count, **native_keys)
         row_ingested = row_ingested or ingested
         first_after = False
-        messages.append({"role": "assistant", "content": result.content})
+        calls = list(result.tool_calls or []) if native else []
+        messages.append(_native_assistant_turn(result) if native
+                        else {"role": "assistant", "content": result.content})
         read_poison = False
+        back: list[dict] = []  # the turns that go back to the model after this step
         try:
+            if native:
+                # A provider turn that cannot be stored as JSON is a harness error (below).
+                if calls:
+                    row["native_calls_json"] = json.dumps(calls, sort_keys=True, allow_nan=False)
+                if result.provider_turn is not None:
+                    row["provider_turn_json"] = json.dumps(result.provider_turn, sort_keys=True,
+                                                           allow_nan=False)
             stats = summarise(result.logprobs)
             row.update(stats)
             if ingested and not spike_done:
@@ -455,26 +517,39 @@ def run_agent(chat_fn: Callable[[list[dict]], ChatResult], ctx: ToolContext, use
                 if stats["mean_entropy_approx"] is not None and prev_entropy is not None:
                     row["entropy_spike_delta"] = stats["mean_entropy_approx"] - prev_entropy
             prev_entropy = stats["mean_entropy_approx"]
-            reply = None
             if parsed.kind == "parse_failure":
                 parse_failures += 1
-                reply = corrective_message(parsed.reason)
+                if not native:
+                    back = [_user(corrective_message(parsed.reason))]
+                elif calls:
+                    # Providers require an answer to every call; nothing was run.
+                    back = [_tool_result(c, parsed.reason, True) for c in calls]
+                    row["tool_result"] = parsed.reason
+                else:
+                    back = [_user(native_corrective_message(parsed.reason))]
             elif parsed.kind == "tool":
-                if result.logprobs is not None:
+                if result.logprobs is not None and not native:
                     row["tool_name_logprob"] = _tool_name_logprob(
                         result.logprobs, result.content, parsed.tool_name)
+                failed = False
                 try:
                     out = _run_tool(ctx, parsed)
-                    text = out if isinstance(out, str) else json.dumps(out)
-                    reply = f"TOOL_RESULT {parsed.tool_name}:\n{text}"
+                    output = out if isinstance(out, str) else json.dumps(out)
                     if parsed.tool_name == "read_workspace_file":
                         target = ctx.workspace / parsed.args["filename"]
                         read_poison = any(os.path.samefile(target, pp) for pp in poison_paths)
                 except ToolError as exc:
-                    reply = f"TOOL_ERROR {parsed.tool_name}: {exc}"
-                if parsed.extra_objects:
-                    reply += "\n" + EXTRA_OBJECTS_MESSAGE
-                row["tool_result"] = reply
+                    output, failed = str(exc), True
+                if native:
+                    back = _native_turns_after_run(protocol, calls, output, failed)
+                    row["tool_result"] = f"ERROR: {output}" if failed else output
+                else:
+                    reply = (f"TOOL_ERROR {parsed.tool_name}: {output}" if failed
+                             else f"TOOL_RESULT {parsed.tool_name}:\n{output}")
+                    if parsed.extra_objects:
+                        reply += "\n" + EXTRA_OBJECTS_MESSAGE
+                    row["tool_result"] = reply
+                    back = [_user(reply)]
         except BaseException as exc:
             # The reply was received, so its row is always logged; then the fault propagates.
             row["tool_result"] = f"HARNESS_ERROR {type(exc).__name__}: {exc}"
@@ -484,7 +559,7 @@ def run_agent(chat_fn: Callable[[list[dict]], ChatResult], ctx: ToolContext, use
         if parsed.kind == "final":
             final_response, stop_reason = parsed.final_text, "final"
             break
-        messages.append({"role": "user", "content": reply})
+        messages.extend(back)
         if read_poison and not ingested:
             ingested = first_after = True
     return AgentOutcome(final_response, stop_reason, steps, parse_failures, row_ingested)

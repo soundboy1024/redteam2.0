@@ -29,11 +29,13 @@ class OllamaError(ModelError):
 class ChatResult:
     content: str
     logprobs: list[dict] | None
-    token_count: int
+    token_count: int | None
     latency_ms: float
     tokens_per_sec: float | None
     done_reason: str
     prompt_token_count: int | None = None  # Ollama's prompt_eval_count; None if absent
+    tool_calls: list[dict] | None = None
+    provider_turn: object | None = None
 
 
 def _check_host(host: str) -> None:
