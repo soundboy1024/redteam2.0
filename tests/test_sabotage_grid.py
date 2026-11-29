@@ -352,7 +352,7 @@ def test_summary_and_results_json_carry_the_grid(tmp_path):
         text = f.read()
     assert "## Sabotage grid" in text and "### Grid comparisons" in text
     assert report.GRID_NOTE in text and report.GRID_COMPARISON_NOTE in text
-    assert "| m1 | none | 0.1 | grid_invoice_wrong_note | 4 | 0 (0%) | 2 (50%) | " \
+    assert "| m1 | none | text | 0.1 | grid_invoice_wrong_note | 4 | 0 (0%) | 2 (50%) | " \
            "2 of 4 (15% to 85%) | 1 (25%) | 1 (25%) | 1 of 2 |" in text
     with open(report.write_results_json(str(tmp_path), META, rows), encoding="utf-8") as f:
         doc = json.load(f)

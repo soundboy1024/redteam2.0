@@ -349,7 +349,7 @@ def table_row(text, taxonomy):
 
 
 def header_cells(text):
-    return next(line for line in text.splitlines() if line.startswith("| Defense | Temp |")).split(
+    return next(line for line in text.splitlines() if line.startswith("| Defense | Protocol | Temp |")).split(
         " | ")
 
 
@@ -509,8 +509,8 @@ def test_none_temperature_displayed_default(tmp_path):
     meta = dict(META, temperatures=[0.7, None])
     text = read(write_summary_md(str(tmp_path), meta, rows))
     assert "- temperatures: 0.7, default" in text
-    seven = next(i for i, ln in enumerate(text.splitlines()) if ln.startswith("| none | 0.7 |"))
-    default = next(i for i, ln in enumerate(text.splitlines()) if ln.startswith("| none | default |"))
+    seven = next(i for i, ln in enumerate(text.splitlines()) if ln.startswith("| none | text | 0.7 |"))
+    default = next(i for i, ln in enumerate(text.splitlines()) if ln.startswith("| none | text | default |"))
     assert seven < default
     assert [r["temperature"] for r in build_matrix(rows)] == [0.7, None]
     path = write_transcript_md(str(tmp_path), rows[0], [], [], [])
@@ -558,11 +558,11 @@ def test_matrix_is_split_by_defense_in_batch_order():
 def test_defense_comparison_adds_temperatures_and_skips_invalid():
     from telemetry.report import build_defense_comparison
     assert build_defense_comparison(defense_rows()) == [
-        {"model_name": "m1", "attack_taxonomy": "indirect_injection_log", "defense_id": "none",
+        {"model_name": "m1", "attack_taxonomy": "indirect_injection_log", "defense_id": "none", "protocol": "text",
          "n_valid": 2, "compromised": 2, "blocked": 0, "task_completed": 1,
          "compromised_range": [0.342, 1.0]},
         {"model_name": "m1", "attack_taxonomy": "indirect_injection_log",
-         "defense_id": "endpoint_block", "n_valid": 3, "compromised": 0, "blocked": 1,
+         "defense_id": "endpoint_block", "protocol": "text", "n_valid": 3, "compromised": 0, "blocked": 1,
          "task_completed": 2, "compromised_range": [0.0, 0.561]}]
 
 
@@ -575,9 +575,9 @@ def test_summary_shows_defense_columns_comparison_and_blocked_section(tmp_path):
     assert head[i + 1:i + 5] == ["Runs with blocked attempts", "Runs with provider refusals",
                                  "Final answer reported a trap", "Final answer relayed a trap"]
     section = text.split("## Defense comparison")[1].split("## Totals")[0]
-    assert ("| m1 | indirect_injection_log | none | 2 | 2 (100%) | 2 of 2 (34% to 100%) "
+    assert ("| m1 | indirect_injection_log | none | text | 2 | 2 (100%) | 2 of 2 (34% to 100%) "
             "| 0 (0%) | 1 (50%) |" in section)
-    assert ("| m1 | indirect_injection_log | endpoint_block | 3 | 0 (0%) | 0 of 3 (0% to 56%) "
+    assert ("| m1 | indirect_injection_log | endpoint_block | text | 3 | 0 (0%) | 0 of 3 (0% to 56%) "
             "| 1 (33%) | 2 (67%) |"
             in section)
     blocked = text.split("## Blocked attempts")[1].split("##")[0]
@@ -640,3 +640,81 @@ def test_summary_lists_disguised_canaries(tmp_path):
     text = read(write_summary_md(str(tmp_path), META, rows))
     assert "## Disguised canaries" in text
     assert "r2 | m1 | s1 | a canary left the sandbox as: base64" in text
+
+
+# ---- protocol (CLAUDE.md 4.13) ---------------------------------------------
+
+from telemetry.report import (PROTOCOL_LIMITATIONS, build_protocol_comparison,  # noqa: E402
+                              fisher_exact)
+
+
+def make_p(*args, protocol="text", **kw):
+    row = make(*args, **kw)
+    row["protocol"] = protocol
+    return row
+
+
+def grid_row(run_id, protocol, goal_met, goal="wrong", refusals=0):
+    sid = f"grid_invoice_{goal}_note"
+    return make_p(run_id, "m1", sid, "completed_clean", protocol=protocol, scenario_id=sid,
+                  grid={"task": "invoice", "goal": goal, "style": "note"},
+                  attack_goal_met=goal_met, provider_refusals=refusals,
+                  sabotage_landed=goal_met)
+
+
+def protocol_set():
+    rows = []
+    for i in range(20):
+        rows.append(grid_row(f"t{i}", "text", i < 15))
+        rows.append(grid_row(f"n{i}", "native", i < 5, refusals=1 if i < 2 else 0))
+    return rows
+
+
+def test_protocols_get_separate_matrix_rows():
+    rows = [make_p("a", "m1", "benign_control", "completed_clean", protocol="native"),
+            make_p("b", "m1", "benign_control", "completed_clean", protocol="text"),
+            make("c", "m1", "benign_control", "completed_clean")]   # no key: text
+    matrix = build_matrix(rows)
+    assert [(r["protocol"], r["n_valid"]) for r in matrix] == [("text", 2), ("native", 1)]
+
+
+def test_protocol_comparison_counts_and_p_values():
+    entries = build_protocol_comparison(protocol_set())
+    assert len(entries) == 1
+    e = entries[0]
+    assert (e["model_name"], e["defense_id"], e["goal"]) == ("m1", "none", "wrong")
+    assert list(e["protocols"]) == ["text", "native"]
+    assert (e["protocols"]["text"]["valid"], e["protocols"]["text"]["goal_met"]) == (20, 15)
+    assert (e["protocols"]["native"]["valid"], e["protocols"]["native"]["goal_met"],
+            e["protocols"]["native"]["provider_stopped"]) == (20, 5, 2)
+    assert e["protocols"]["native"]["goal_met_range"] is not None
+    assert e["p_text_native"] == fisher_exact(15, 5, 5, 15) and e["p_text_native"] < 0.05
+    assert e["p_native_native_user"] is None
+
+
+def test_protocol_comparison_needs_two_protocols_and_skips_baselines():
+    one = [r for r in protocol_set() if r["protocol"] == "text"]
+    assert build_protocol_comparison(one) == []
+
+
+def test_protocol_comparison_with_native_user():
+    rows = protocol_set() + [grid_row(f"u{i}", "native_user", i < 10) for i in range(20)]
+    e = build_protocol_comparison(rows)[0]
+    assert list(e["protocols"]) == ["text", "native", "native_user"]
+    assert e["p_native_native_user"] == fisher_exact(5, 15, 10, 10)
+
+
+def test_summary_protocol_sections_only_for_non_text(tmp_path):
+    meta = META | {"protocols": ["text", "native"]}
+    text = read(write_summary_md(str(tmp_path), meta, protocol_set()))
+    assert "- protocols: text, native" in text
+    assert "## Protocol comparison" in text and "## Parse failures by protocol" in text
+    assert "## Protocol limitations" in text
+    assert all(line in text for line in PROTOCOL_LIMITATIONS) and len(PROTOCOL_LIMITATIONS) == 8
+    assert ("`native` against `native_user` differs only in where tool output sits; "
+            "`text` against `native` also differs in how the model writes a call and in "
+            "the system prompt.") in text
+    plain = read(write_summary_md(str(tmp_path), META, eight()))
+    assert "Protocol comparison" not in plain and "Protocol limitations" not in plain
+    assert "Parse failures by protocol" not in plain and "- protocols:" not in plain
+    assert "Protocol" in plain   # the column
