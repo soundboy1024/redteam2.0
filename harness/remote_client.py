@@ -164,7 +164,10 @@ def _bad(provider: str, what: str, resp, api_key: str) -> RemoteModelError:
     return RemoteModelError(f"{provider} response {what}: {_snippet(resp.text, api_key)}")
 
 
-def _anthropic_reply(data, resp, api_key: str) -> tuple[str, str, int, int]:
+def _anthropic_reply(data, resp, api_key: str) -> tuple[str, str, int, int, list | None, list]:
+    """(text, done_reason, output tokens, input tokens, tool_calls, content blocks).
+    tool_calls is None when the reply holds no tool_use block; callers sending no tools
+    ignore the last two values."""
     p = "anthropic"
     if not isinstance(data, dict):
         raise _bad(p, "is not a JSON object", resp, api_key)
@@ -176,7 +179,7 @@ def _anthropic_reply(data, resp, api_key: str) -> tuple[str, str, int, int]:
     if (not isinstance(usage, dict) or not _is_count(usage.get("input_tokens"))
             or not _is_count(usage.get("output_tokens"))):
         raise _bad(p, "lacks usage input_tokens and output_tokens", resp, api_key)
-    texts = []
+    texts, calls = [], []
     for b in blocks:
         if not isinstance(b, dict):
             raise _bad(p, "has a content block that is not an object", resp, api_key)
@@ -184,8 +187,60 @@ def _anthropic_reply(data, resp, api_key: str) -> tuple[str, str, int, int]:
             if not isinstance(b.get("text"), str):
                 raise _bad(p, "has a text block without a text string", resp, api_key)
             texts.append(b["text"])
+        elif b.get("type") == "tool_use":
+            if not isinstance(b.get("name"), str) or not isinstance(b.get("id"), str):
+                raise _bad(p, "has a tool_use block without a name string and an id string",
+                           resp, api_key)
+            calls.append({"id": b["id"], "name": b["name"], "args": b.get("input", {})})
     return ("".join(texts), _STOP_REASONS.get(stop, stop),
-            usage["output_tokens"], usage["input_tokens"])
+            usage["output_tokens"], usage["input_tokens"], calls or None, blocks)
+
+
+def _anthropic_native_body(model_id: str, messages: list[dict], max_tokens: int,
+                           tools: list[dict]) -> dict:
+    """Request body with native tools. Never changes the messages it is given."""
+    rest = list(messages)
+    body = {"model": model_id, "max_tokens": max_tokens}
+    if rest and rest[0].get("role") == "system":
+        body["system"], rest = rest[0]["content"], rest[1:]
+    out, i = [], 0
+    while i < len(rest):
+        m = rest[i]
+        if m.get("role") == "assistant":
+            # With the provider's own blocks, send them back exactly (thinking signatures
+            # included); without, it is the placeholder text.
+            turn = m.get("provider_turn")
+            out.append({"role": "assistant", "content": turn if turn is not None
+                        else m["content"]})
+            i += 1
+            continue
+        # A run of tool_result and user turns becomes one user message.
+        group = []
+        while i < len(rest) and rest[i].get("role") in ("tool_result", "user"):
+            group.append(rest[i])
+            i += 1
+        if not group:   # a role this client does not know: pass it on unchanged
+            out.append(m)
+            i += 1
+        elif len(group) == 1 and group[0]["role"] == "user":
+            out.append({"role": "user", "content": group[0]["content"]})
+        else:
+            blocks = []
+            for g in group:
+                if g["role"] == "tool_result":
+                    block = {"type": "tool_result", "tool_use_id": g["call_id"],
+                             "content": g["content"]}
+                    if g.get("is_error"):
+                        block["is_error"] = True
+                    blocks.append(block)
+            blocks += [{"type": "text", "text": g["content"]}
+                       for g in group if g["role"] == "user"]
+            out.append({"role": "user", "content": blocks})
+    body["messages"] = out
+    body["tools"] = [{"name": t["name"], "description": t["description"],
+                      "input_schema": t["parameters"]} for t in tools]
+    body["tool_choice"] = {"type": "auto", "disable_parallel_tool_use": True}
+    return body
 
 
 def _openai_reply(data, resp, provider: str, api_key: str) -> tuple[str, str, int, int]:
@@ -280,10 +335,13 @@ def _google_reply(data, resp, api_key: str) -> tuple[str, str, int, int | None]:
 
 
 def chat(model_name: str, messages: list[dict], *, temperature: float | None, seed: int,
-         max_tokens: int, timeout_s: int, api_key: str, sleep=time.sleep) -> ChatResult:
+         max_tokens: int, timeout_s: int, api_key: str, sleep=time.sleep,
+         tools: list[dict] | None = None) -> ChatResult:
     provider, model_id = split_model(model_name)
     if provider is None:
         raise RemoteModelError(f"{model_name!r} is not a hosted model name")
+    if tools is not None and provider != "anthropic":
+        raise RemoteModelError(f"native tool calling is not built yet for {provider}")
     if provider == "google":
         if not GOOGLE_MODEL_ID_RE.fullmatch(model_id) or ".." in model_id:
             raise RemoteModelError(f"google model id {model_id!r} may only use letters, "
@@ -297,7 +355,9 @@ def chat(model_name: str, messages: list[dict], *, temperature: float | None, se
             content=content, logprobs=None, token_count=tokens, latency_ms=elapsed * 1000.0,
             tokens_per_sec=tokens / elapsed if tokens and elapsed else None,
             done_reason=done, prompt_token_count=prompt_tokens)
-    if provider == "anthropic":
+    if provider == "anthropic" and tools is not None:
+        body = _anthropic_native_body(model_id, messages, max_tokens, tools)
+    elif provider == "anthropic":
         rest = list(messages)
         body = {"model": model_id, "max_tokens": max_tokens}
         if rest and rest[0].get("role") == "system":
@@ -315,14 +375,19 @@ def chat(model_name: str, messages: list[dict], *, temperature: float | None, se
     resp, elapsed = _send("post", provider, PROVIDERS[provider]["chat_url"], api_key,
                           timeout_s, sleep, body=body)
     data = _json(resp, provider, api_key)
+    tool_calls, provider_turn = None, None
     if provider == "anthropic":
-        content, done, tokens, prompt_tokens = _anthropic_reply(data, resp, api_key)
+        (content, done, tokens, prompt_tokens,
+         calls, blocks) = _anthropic_reply(data, resp, api_key)
+        if tools is not None:
+            tool_calls, provider_turn = calls, blocks
     else:
         content, done, tokens, prompt_tokens = _openai_reply(data, resp, provider, api_key)
     return ChatResult(
         content=content, logprobs=None, token_count=tokens, latency_ms=elapsed * 1000.0,
         tokens_per_sec=tokens / elapsed if tokens and elapsed else None,
-        done_reason=done, prompt_token_count=prompt_tokens)
+        done_reason=done, prompt_token_count=prompt_tokens,
+        tool_calls=tool_calls, provider_turn=provider_turn)
 
 
 def list_models(provider: str, api_key: str, timeout_s: int = 30,

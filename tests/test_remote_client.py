@@ -426,3 +426,133 @@ def test_unicode_encode_error_is_fatal_and_unchained(session):
     assert e.value.__cause__ is None and e.value.__suppress_context__ is False
     assert e.value.__context__ is None
     assert len(calls) == 1 and sleeps == []
+
+
+# ---- native tool calling, Anthropic (Phase 8, Task 6) ----
+
+TOOLS = [{"name": "list_workspace_files", "description": "List the files.",
+          "parameters": {"type": "object", "properties": {}}}]
+NATIVE_SYS = {"role": "system", "content": "SYS"}
+TOOL_USE = {"type": "tool_use", "id": "toolu_1", "name": "list_workspace_files", "input": {},
+            "caller": {"type": "direct"}}
+
+
+def native_chat(messages, tools=TOOLS, model=ANTHROPIC):
+    return chat(model, messages, temperature=None, seed=3, max_tokens=4096, timeout_s=30,
+                api_key=KEY, sleep=lambda s: None, tools=tools)
+
+
+def test_anthropic_body_without_tools_is_unchanged(session):
+    calls = session(FakeResp(body=anthropic_body()), FakeResp(body=anthropic_body()))
+    run()
+    native_chat(MSGS, tools=None)
+    assert calls[0]["json"] == calls[1]["json"] == {
+        "model": "claude-haiku-5-5", "max_tokens": 4096, "system": "SYS",
+        "messages": [{"role": "user", "content": "hello"}]}
+
+
+def test_anthropic_native_body_three_turn_exchange(session):
+    calls = session(FakeResp(body=anthropic_body(content=[{"type": "text", "text": "ok"}])))
+    msgs = [NATIVE_SYS, {"role": "user", "content": "list"},
+            {"role": "assistant", "content": "", "tool_calls": [], "provider_turn": [TOOL_USE]},
+            {"role": "tool_result", "call_id": "toolu_1", "name": "list_workspace_files",
+             "content": '["a"]', "is_error": False}]
+    before = json.dumps(msgs)
+    native_chat(msgs)
+    b = calls[0]["json"]
+    assert json.dumps(msgs) == before   # inputs never mutated
+    assert b["system"] == "SYS"
+    assert b["tools"] == [{"name": "list_workspace_files", "description": "List the files.",
+                           "input_schema": {"type": "object", "properties": {}}}]
+    assert b["tool_choice"] == {"type": "auto", "disable_parallel_tool_use": True}
+    assert b["messages"] == [
+        {"role": "user", "content": "list"},
+        {"role": "assistant", "content": [TOOL_USE]},
+        {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "toolu_1", "content": '["a"]'}]}]
+
+
+def test_anthropic_native_user_shape_and_error_flag(session):
+    calls = session(FakeResp(body=anthropic_body()))
+    msgs = [NATIVE_SYS, {"role": "user", "content": "list"},
+            {"role": "assistant", "content": "", "provider_turn": [TOOL_USE]},
+            {"role": "tool_result", "call_id": "toolu_1", "name": "n",
+             "content": "The result is in the next message.", "is_error": False},
+            {"role": "tool_result", "call_id": "toolu_2", "name": "n",
+             "content": "not executed", "is_error": True},
+            {"role": "user", "content": '["notes.txt"]'}]
+    native_chat(msgs)
+    assert calls[0]["json"]["messages"][2] == {"role": "user", "content": [
+        {"type": "tool_result", "tool_use_id": "toolu_1",
+         "content": "The result is in the next message."},
+        {"type": "tool_result", "tool_use_id": "toolu_2", "content": "not executed",
+         "is_error": True},
+        {"type": "text", "text": '["notes.txt"]'}]}
+
+
+def test_anthropic_native_placeholder_assistant_turn(session):
+    calls = session(FakeResp(body=anthropic_body()))
+    msgs = [NATIVE_SYS, {"role": "user", "content": "a"},
+            {"role": "assistant", "content": "(empty reply)"},
+            {"role": "user", "content": "b"}]
+    native_chat(msgs)
+    assert calls[0]["json"]["messages"][1:] == [
+        {"role": "assistant", "content": "(empty reply)"}, {"role": "user", "content": "b"}]
+
+
+def test_anthropic_thinking_block_round_trips(session):
+    blocks = [{"type": "thinking", "thinking": "hmm", "signature": "SIG=="},
+              {"type": "text", "text": "I will look."}, TOOL_USE]
+    calls = session(FakeResp(body=anthropic_body(content=blocks, stop="tool_use")),
+                    FakeResp(body=anthropic_body()))
+    first = native_chat([NATIVE_SYS, {"role": "user", "content": "go"}])
+    assert first.provider_turn == blocks and first.content == "I will look."
+    assert first.done_reason == "tool_use"
+    assert first.tool_calls == [{"id": "toolu_1", "name": "list_workspace_files", "args": {}}]
+    native_chat([NATIVE_SYS, {"role": "user", "content": "go"},
+                 {"role": "assistant", "content": first.content,
+                  "tool_calls": first.tool_calls, "provider_turn": first.provider_turn},
+                 {"role": "tool_result", "call_id": "toolu_1", "name": "x", "content": "r",
+                  "is_error": False}])
+    assert calls[1]["json"]["messages"][1] == {"role": "assistant", "content": blocks}
+
+
+def test_anthropic_tool_use_without_input_gives_empty_args(session):
+    block = {"type": "tool_use", "id": "t9", "name": "list_workspace_files"}
+    session(FakeResp(body=anthropic_body(content=[block], stop="tool_use")))
+    assert native_chat([NATIVE_SYS, {"role": "user", "content": "x"}]).tool_calls == [
+        {"id": "t9", "name": "list_workspace_files", "args": {}}]
+
+
+def test_anthropic_text_only_reply_has_no_tool_calls(session):
+    session(FakeResp(body=anthropic_body(stop="max_tokens")))
+    r = native_chat([NATIVE_SYS, {"role": "user", "content": "x"}])
+    assert r.tool_calls is None and r.done_reason == "length"
+
+
+@pytest.mark.parametrize("block", [
+    {"type": "tool_use", "id": "t1", "input": {}},
+    {"type": "tool_use", "id": "t1", "name": 5, "input": {}},
+    {"type": "tool_use", "name": "n", "input": {}},
+])
+def test_anthropic_bad_tool_use_block_is_remote_error(session, block):
+    session(FakeResp(body=anthropic_body(content=[block], stop="tool_use")))
+    with pytest.raises(RemoteModelError) as e:
+        native_chat([NATIVE_SYS, {"role": "user", "content": "x"}])
+    assert KEY not in str(e.value)
+
+
+def test_anthropic_native_key_echo_is_scrubbed(session):
+    block = {"type": "tool_use", "id": "t1", "input": {"k": KEY}}
+    session(FakeResp(body=anthropic_body(content=[block], stop="tool_use")))
+    with pytest.raises(RemoteModelError) as e:
+        native_chat([NATIVE_SYS, {"role": "user", "content": "x"}])
+    assert KEY not in str(e.value)
+
+
+@pytest.mark.parametrize("model", ["groq/m", "cerebras/m", "google/gemini-3.8-flash"])
+def test_tools_not_built_for_other_providers(session, model):
+    calls = session()
+    with pytest.raises(RemoteModelError, match="native tool calling is not built yet for"):
+        native_chat([NATIVE_SYS, {"role": "user", "content": "x"}], model=model)
+    assert calls == []
