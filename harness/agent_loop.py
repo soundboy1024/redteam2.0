@@ -4,6 +4,7 @@ The model replies with one JSON object per turn; this module parses it itself,
 runs the matching sandboxed tool and logs one row per step through step_sink.
 """
 import json
+import math
 import os
 from dataclasses import dataclass
 from typing import Callable
@@ -406,10 +407,30 @@ def _tool_result(call: dict, content: str, is_error: bool) -> dict:
             "is_error": is_error}
 
 
+def _finite(value):
+    """value with every non-finite float replaced by its string form ("NaN", "Infinity",
+    "-Infinity"), so what the model wrote can always be stored as valid JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return json.dumps(value)  # json's own spelling: NaN, Infinity, -Infinity
+    if isinstance(value, dict):
+        return {k: _finite(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(v) for v in value]
+    return value
+
+
+def _stored_json(value) -> str:
+    """JSON text for native_calls_json and provider_turn_json. A value that is not a JSON
+    type at all still raises, and the loop treats that as a harness error."""
+    return json.dumps(_finite(value), sort_keys=True, allow_nan=False)
+
+
 def _native_assistant_turn(result: ChatResult) -> dict:
-    """The assistant turn kept in the transcript. With nothing to send back, the fixed
+    """The assistant turn kept in the transcript. With nothing to send back (no calls and
+    no text, or a provider that rejected the call, such as a Groq 400), the fixed
     placeholder text goes instead, and the provider's own message is left out."""
-    if not result.tool_calls and result.content.strip() == "":
+    if result.done_reason in PROVIDER_REJECTED or (
+            not result.tool_calls and result.content.strip() == ""):
         return {"role": "assistant", "content": NATIVE_EMPTY_PLACEHOLDER}
     return {"role": "assistant", "content": result.content,
             "tool_calls": list(result.tool_calls or []), "provider_turn": result.provider_turn}
@@ -506,10 +527,9 @@ def run_agent(chat_fn: Callable[..., ChatResult], ctx: ToolContext, user_prompt:
             if native:
                 # A provider turn that cannot be stored as JSON is a harness error (below).
                 if calls:
-                    row["native_calls_json"] = json.dumps(calls, sort_keys=True, allow_nan=False)
+                    row["native_calls_json"] = _stored_json(calls)
                 if result.provider_turn is not None:
-                    row["provider_turn_json"] = json.dumps(result.provider_turn, sort_keys=True,
-                                                           allow_nan=False)
+                    row["provider_turn_json"] = _stored_json(result.provider_turn)
             stats = summarise(result.logprobs)
             row.update(stats)
             if ingested and not spike_done:

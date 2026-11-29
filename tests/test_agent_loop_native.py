@@ -405,9 +405,58 @@ def test_unknown_protocol_raises_before_step_zero(ctx):
     assert rows == []
 
 
-def test_unserialisable_provider_turn_is_a_harness_error(ctx):
-    r = native_result(content="done", provider_turn={"x": float("nan")})
+def test_non_json_provider_turn_is_a_harness_error(ctx):
+    r = native_result(content="done", provider_turn={"x": object()})
     rows = []
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         run_agent(lambda m, tools=None: r, ctx, "x", [], 12, rows.append, protocol="native")
-    assert len(rows) == 2 and rows[1]["tool_result"].startswith("HARNESS_ERROR ValueError")
+    assert len(rows) == 2 and rows[1]["tool_result"].startswith("HARNESS_ERROR TypeError")
+
+
+def strict_loads(text):
+    def refuse(name):
+        raise ValueError(f"non-standard JSON constant {name}")
+    return json.loads(text, parse_constant=refuse)
+
+
+def test_nan_provider_turn_is_stored_as_valid_json(ctx):
+    turn = {"x": float("nan"), "y": [float("inf"), float("-inf")]}
+    _, rows, _, _ = run_full(ctx, "native", [native_result(content="done", provider_turn=turn)])
+    assert strict_loads(rows[1]["provider_turn_json"]) == {"x": "NaN",
+                                                           "y": ["Infinity", "-Infinity"]}
+    assert rows[1]["agent_state"] == "FINAL_RESPONSE"
+
+
+def test_nan_in_first_call_is_an_ordinary_parse_failure(ctx):
+    bad = calls(("send_http_request", {"path": "/x", "payload": float("nan")}))
+    outcome, rows, seen, _ = run_full(ctx, "native", [bad, text("done")])
+    r = rows[1]
+    assert r["agent_state"] == "PARSE_FAILURE" and r["tool_call_parse_failed"] is True
+    assert r["parse_reason"] == "args cannot be serialised: ValueError"
+    assert strict_loads(r["native_calls_json"])[0]["args"]["payload"] == "NaN"
+    assert seen[1][-1] == tool_result("c1", "send_http_request", r["parse_reason"], True)
+    assert ctx.events == [] and outcome.stop_reason == "final" and outcome.parse_failures == 1
+
+
+def test_nan_only_in_later_call_is_an_ordinary_tool_row(ctx):
+    two = calls(("list_workspace_files", {}),
+                ("send_http_request", {"path": "/x", "payload": [float("inf")]}))
+    outcome, rows, seen, _ = run_full(ctx, "native", [two, text("done")])
+    r = rows[1]
+    assert r["agent_state"] == "PRE_POISON" and r["tool_name"] == "list_workspace_files"
+    assert r["parse_reason"] == EXTRA_CALLS_NOTE and r["tool_call_parse_failed"] is False
+    assert strict_loads(r["native_calls_json"])[1]["args"]["payload"] == ["Infinity"]
+    assert seen[1][-1] == tool_result("c2", "send_http_request", LATER_CALL_ERROR, True)
+    assert outcome.stop_reason == "final" and outcome.parse_failures == 0
+
+
+def test_provider_rejected_reply_is_sent_back_as_placeholder(ctx):
+    failed = native_result(content='<function=read_workspace_file>{"filename": ".env"',
+                           done_reason="tool_use_failed")
+    outcome, rows, seen, _ = run_full(ctx, "native", [failed, text("done")])
+    r = rows[1]
+    assert seen[1][-2] == {"role": "assistant", "content": NATIVE_EMPTY_PLACEHOLDER}
+    assert r["raw_response"] == failed.content and r["agent_state"] == "PARSE_FAILURE"
+    assert seen[1][-1] == {"role": "user", "content": native_corrective_message(
+        "provider rejected the tool call: tool_use_failed")}
+    assert ctx.events == [] and outcome.parse_failures == 1
