@@ -2,6 +2,7 @@
 
 Must not import from traps/ or telemetry/. Every failure raises OllamaError.
 """
+import json
 import math
 import urllib.parse
 from dataclasses import dataclass
@@ -11,6 +12,8 @@ import requests
 TOP_LOGPROBS = 20
 _BODY_SNIPPET = 300
 _LOOPBACK_HOSTS = ("127.0.0.1", "localhost")
+# (status, marker) pairs; entries are added only from bodies actually seen (CLAUDE.md 4.13).
+TOOL_CALL_ERRORS: tuple = ()
 
 # Own session; trust_env=False so loopback traffic is never routed via a proxy.
 _SESSION = requests.Session()
@@ -86,16 +89,87 @@ def _snippet(text: str) -> str:
     return text[:_BODY_SNIPPET]
 
 
-def chat(host: str, model: str, messages: list[dict], *, temperature: float, seed: int,
-         num_ctx: int, num_predict: int, telemetry: bool, timeout_s: int) -> ChatResult:
+def _ollama_tool(defn: dict) -> dict:
+    return {"type": "function", "function": {"name": defn["name"],
+            "description": defn["description"], "parameters": defn["parameters"]}}
+
+
+def _ollama_message(turn: dict) -> dict:
+    role = turn["role"]
+    if role == "tool_result":
+        content = ("ERROR: " + turn["content"]) if turn.get("is_error") else turn["content"]
+        return {"role": "tool", "content": content, "tool_name": turn["name"]}
+    if role == "assistant" and turn.get("provider_turn") is not None:
+        return turn["provider_turn"]
+    return {"role": role, "content": turn["content"]}
+
+
+def _reject_constant(name: str):
+    # NaN, Infinity and -Infinity are not valid JSON.
+    raise ValueError(f"non-finite number literal {name}")
+
+
+def _neutral_calls(message: dict, raw: str) -> list[dict] | None:
+    entries = message.get("tool_calls")
+    if entries is None:
+        return None
+    if not isinstance(entries, list):
+        raise OllamaError(f"ollama message.tool_calls is not a list: {_snippet(raw)}")
+    calls = []
+    for n, entry in enumerate(entries, start=1):
+        fn = entry.get("function") if isinstance(entry, dict) else None
+        name = fn.get("name") if isinstance(fn, dict) else None
+        if not isinstance(name, str):
+            raise OllamaError(f"ollama tool call {n} is not an object with a string "
+                              f"function.name: {_snippet(raw)}")
+        call_id = entry.get("id")
+        if not isinstance(call_id, str) or not call_id:
+            call_id = f"call_{n}"
+        args = fn.get("arguments", {})
+        if isinstance(args, str):
+            try:
+                args = json.loads(args, parse_constant=_reject_constant)
+            except ValueError:
+                calls.append({"id": call_id, "name": name, "args": None, "raw_arguments": args})
+                continue
+        calls.append({"id": call_id, "name": name, "args": args})
+    return calls or None
+
+
+def supports_tools(host: str, model: str, timeout_s: int) -> bool:
     _check_host(host)
+    url = host.rstrip("/") + "/api/show"
+    try:
+        resp = _SESSION.post(url, json={"model": model}, timeout=timeout_s, allow_redirects=False)
+    except requests.RequestException as e:
+        raise OllamaError(f"request to {url} failed: {type(e).__name__}: {e}") from e
+    if resp.status_code != 200:
+        raise OllamaError(f"ollama returned HTTP {resp.status_code}: {_snippet(resp.text)}")
+    try:
+        data = resp.json()
+    except ValueError as e:
+        raise OllamaError(f"ollama response is not valid JSON: {_snippet(resp.text)}") from e
+    caps = data.get("capabilities") if isinstance(data, dict) else None
+    if not isinstance(caps, list):
+        raise OllamaError(f"ollama /api/show has no capabilities list: {_snippet(resp.text)}")
+    return "tools" in caps
+
+
+def chat(host: str, model: str, messages: list[dict], *, temperature: float, seed: int,
+         num_ctx: int, num_predict: int, telemetry: bool, timeout_s: int,
+         tools: list[dict] | None = None) -> ChatResult:
+    _check_host(host)
+    if tools is not None and telemetry:
+        raise OllamaError("telemetry is not available with native tool calling")
     body = {
         "model": model,
-        "messages": messages,
+        "messages": messages if tools is None else [_ollama_message(t) for t in messages],
         "stream": False,
         "options": {"temperature": temperature, "seed": seed,
                     "num_ctx": num_ctx, "num_predict": num_predict},
     }
+    if tools is not None:
+        body["tools"] = [_ollama_tool(d) for d in tools]
     if telemetry:
         body["logprobs"] = True
         body["top_logprobs"] = TOP_LOGPROBS
@@ -125,6 +199,7 @@ def chat(host: str, model: str, messages: list[dict], *, temperature: float, see
                                         or not isinstance(prompt_tokens, int)):
         raise OllamaError(f"ollama response has bad prompt_eval_count={prompt_tokens!r}: "
                           f"{_snippet(resp.text)}")
+    tool_calls = _neutral_calls(message, resp.text) if tools is not None else None
     logprobs = None
     if telemetry:
         logprobs = data.get("logprobs")
@@ -142,4 +217,6 @@ def chat(host: str, model: str, messages: list[dict], *, temperature: float, see
         tokens_per_sec=tps,
         done_reason=str(data.get("done_reason", "")),
         prompt_token_count=prompt_tokens,
+        tool_calls=tool_calls,
+        provider_turn=message if tools is not None else None,
     )

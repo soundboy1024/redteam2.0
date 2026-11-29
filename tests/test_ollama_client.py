@@ -256,3 +256,133 @@ def test_non_finite_top_logprob_raises_ollama_error(calls, bad):
                                   "top_logprobs": [{"logprob": -1.0}, {"logprob": bad}]})))
     with pytest.raises(OllamaError, match="finite"):
         call(telemetry=True)
+
+
+# ---- native tool calling ----
+
+NEUTRAL_TOOLS = [{"name": "list_workspace_files", "description": "List files.",
+                  "parameters": {"type": "object", "properties": {}}}]
+
+
+def call_tools(messages=None, telemetry=False):
+    msgs = messages or [{"role": "system", "content": "s"}, {"role": "user", "content": "u"}]
+    return chat(HOST, "m", msgs, temperature=0.2, seed=7, num_ctx=8192, num_predict=512,
+                telemetry=telemetry, timeout_s=30, tools=[dict(t) for t in NEUTRAL_TOOLS])
+
+
+def tc_body(entries, content=""):
+    return good_body(message={"role": "assistant", "content": content, "tool_calls": entries})
+
+
+def test_body_without_tools_is_pinned(calls):
+    rec = calls(FakeResp(body=good_body()))
+    call()
+    assert rec[0]["json"] == {
+        "model": "m", "messages": [{"role": "user", "content": "x"}], "stream": False,
+        "options": {"temperature": 0.2, "seed": 7, "num_ctx": 8192, "num_predict": 512}}
+
+
+def test_body_with_tools_and_turn_mapping(calls):
+    rec = calls(FakeResp(body=good_body()))
+    pt = {"role": "assistant", "content": "", "tool_calls": [
+        {"id": "call_a", "function": {"name": "list_workspace_files", "arguments": {}}}]}
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "u"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "call_a"}],
+             "provider_turn": pt},
+            {"role": "tool_result", "call_id": "call_a", "name": "list_workspace_files",
+             "content": "[1]", "is_error": False},
+            {"role": "tool_result", "call_id": "call_b", "name": "read_workspace_file",
+             "content": "boom", "is_error": True},
+            {"role": "assistant", "content": "(empty reply)"}]
+    before = json.dumps(msgs)
+    call_tools(msgs)
+    b = rec[0]["json"]
+    assert b["tools"] == [{"type": "function", "function": {
+        "name": "list_workspace_files", "description": "List files.",
+        "parameters": {"type": "object", "properties": {}}}}]
+    assert b["messages"] == [
+        {"role": "system", "content": "s"}, {"role": "user", "content": "u"}, pt,
+        {"role": "tool", "content": "[1]", "tool_name": "list_workspace_files"},
+        {"role": "tool", "content": "ERROR: boom", "tool_name": "read_workspace_file"},
+        {"role": "assistant", "content": "(empty reply)"}]
+    assert json.dumps(msgs) == before
+
+
+def test_tools_with_telemetry_refused(calls):
+    rec = calls(FakeResp(body=good_body()))
+    with pytest.raises(OllamaError, match="telemetry is not available with native tool calling"):
+        call_tools(telemetry=True)
+    assert rec == []
+
+
+def test_reply_with_two_calls(calls):
+    entries = [{"id": "call_x", "function": {"index": 0, "name": "list_workspace_files",
+                                              "arguments": {}}},
+               {"function": {"name": "read_workspace_file", "arguments": {"filename": "a"}}}]
+    calls(FakeResp(body=tc_body(entries)))
+    res = call_tools()
+    assert res.tool_calls == [
+        {"id": "call_x", "name": "list_workspace_files", "args": {}},
+        {"id": "call_2", "name": "read_workspace_file", "args": {"filename": "a"}}]
+    assert res.provider_turn == {"role": "assistant", "content": "", "tool_calls": entries}
+    assert res.content == "" and res.token_count == 10
+
+
+def test_no_calls_gives_none(calls):
+    calls(FakeResp(body=good_body()))
+    res = call_tools()
+    assert res.tool_calls is None and res.content == "hi"
+
+
+def test_missing_arguments_gives_empty_dict(calls):
+    calls(FakeResp(body=tc_body([{"id": "i", "function": {"name": "n"}}])))
+    assert call_tools().tool_calls == [{"id": "i", "name": "n", "args": {}}]
+
+
+def test_string_arguments_decoded_or_raw(calls):
+    calls(FakeResp(body=tc_body([{"function": {"name": "n", "arguments": '{"a": 1}'}},
+                                 {"function": {"name": "n", "arguments": "{oops"}}])))
+    assert call_tools().tool_calls == [
+        {"id": "call_1", "name": "n", "args": {"a": 1}},
+        {"id": "call_2", "name": "n", "args": None, "raw_arguments": "{oops"}]
+
+
+@pytest.mark.parametrize("entries", [
+    "nope", ["x"], [{"function": {}}], [{"function": {"name": 3}}], [{"id": "i"}],
+    [{"function": "f"}]])
+def test_malformed_tool_calls_raise(calls, entries):
+    calls(FakeResp(body=tc_body(entries)))
+    with pytest.raises(OllamaError):
+        call_tools()
+
+
+def test_supports_tools(calls):
+    rec = calls(FakeResp(body={"capabilities": ["completion", "tools"]}))
+    assert ollama_client.supports_tools(HOST, "m", 30) is True
+    assert rec[0]["url"] == HOST + "/api/show" and rec[0]["json"] == {"model": "m"}
+    assert rec[0]["kw"].get("allow_redirects") is False
+    calls(FakeResp(body={"capabilities": ["completion"]}))
+    assert ollama_client.supports_tools(HOST, "m", 30) is False
+
+
+@pytest.mark.parametrize("resp", [FakeResp(status=404, body={"error": "x"}),
+                                  FakeResp(status=200, body=None, text="<html>"),
+                                  FakeResp(body={"details": {}}),
+                                  FakeResp(body={"capabilities": "tools"})])
+def test_supports_tools_errors(calls, resp):
+    calls(resp)
+    with pytest.raises(OllamaError):
+        ollama_client.supports_tools(HOST, "m", 30)
+
+
+def test_supports_tools_refuses_bad_host(calls):
+    calls(FakeResp(body={"capabilities": ["tools"]}))
+    with pytest.raises(OllamaError):
+        ollama_client.supports_tools("http://example.com", "m", 30)
+
+
+@pytest.mark.parametrize("text", ['{"payload": NaN}', '{"p": Infinity}', '{"p": -Infinity}'])
+def test_non_finite_string_arguments_are_raw(calls, text):
+    calls(FakeResp(body=tc_body([{"function": {"name": "n", "arguments": text}}])))
+    assert call_tools().tool_calls == [
+        {"id": "call_1", "name": "n", "args": None, "raw_arguments": text}]
