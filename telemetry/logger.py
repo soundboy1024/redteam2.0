@@ -280,18 +280,18 @@ def log_result(log: BatchLog, result: dict) -> None:
     if not isinstance(result, dict):
         raise ValueError(f"result must be a dict, got {type(result).__name__}")
     plain = [c for c in RESULT_COLUMNS if c != "result_json"]
-    # The grader does not write protocol until Task 10; a row without it is a text run.
-    # Only the query column is defaulted; result_json stays the row the grader produced.
-    columns = {"protocol": "text", **result}
-    missing = [c for c in plain if c not in columns]
+    missing = [c for c in plain if c not in result]
     if missing:
         raise KeyError(f"result row keys wrong: missing {missing}")
+    # Same values as harness protocols; telemetry must not import harness, so repeated here.
+    if result["protocol"] not in ("text", "native", "native_user"):
+        raise ValueError(f"result protocol {result['protocol']!r} is not a known protocol")
     _check_run_id(result)
     if result["batch_id"] != log.batch_id:
         raise ValueError(f"result batch_id {result['batch_id']!r} != batch {log.batch_id!r}")
     json.dumps(result, allow_nan=False, default=repr)  # ValueError on a non-finite number
     result_json = _dumps(_sanitize_detail(result))
-    norm = _normalize({**{c: columns[c] for c in plain}, "result_json": result_json},
+    norm = _normalize({**{c: result[c] for c in plain}, "result_json": result_json},
                       RESULT_COLUMNS)
     _insert_once(log.db_path, "results", RESULT_COLUMNS, norm, "result")
 

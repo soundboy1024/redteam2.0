@@ -593,13 +593,14 @@ def test_run_inputs_tools_json(log):
         logger.log_run_inputs(log, "r3", "u", "s", SCEN, tools_json=["x"])
 
 
-def test_result_without_protocol_is_stored_as_text(log):
+def test_result_without_or_with_unknown_protocol_is_refused(log):
     res = make_result()
     del res["protocol"]
-    logger.log_result(log, res)
-    (got,) = logger.read_results(log.db_path, "b1")
-    assert got["protocol"] == "text"
-    assert "protocol" not in json.loads(got["result_json"])
+    with pytest.raises(KeyError, match="protocol"):
+        logger.log_result(log, res)
+    with pytest.raises(ValueError, match="protocol"):
+        logger.log_result(log, make_result(protocol="bogus"))
+    assert logger.read_results(log.db_path, "b1") == []
 
 
 def test_protocol_columns_round_trip(log):

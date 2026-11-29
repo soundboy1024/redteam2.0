@@ -314,6 +314,24 @@ def read_native_reply(content: str, tool_calls: list[dict] | None, done_reason: 
                        extra_calls=len(tool_calls) > 1)
 
 
+def neutral_call_to_parsed(call: dict) -> ParsedReply | None:
+    """A stored neutral tool call as a ParsedReply, or None when it is not a well-formed call
+    to one of the three tools. Total on any JSON-decodable input."""
+    if not isinstance(call, dict) or "raw_arguments" in call:
+        return None
+    name = call.get("name")
+    if not isinstance(name, str) or name not in TOOL_NAMES:
+        return None
+    args = call.get("args")
+    if _check_args(name, args) is not None:
+        return None
+    try:
+        args_json = json.dumps(args, sort_keys=True, allow_nan=False)
+    except (ValueError, RecursionError, TypeError):
+        return None
+    return ParsedReply(kind="tool", tool_name=name, args=args, tool_args_json=args_json)
+
+
 _NATIVE_ARG_KEYS = ("arguments", "parameters", "args", "input")
 
 
