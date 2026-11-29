@@ -71,6 +71,11 @@ EXTRA_CALLS_NOTE = "more than one tool call in reply: the first was used, the re
 CUT_OFF_REASON = "reply cut off by the token limit"
 EMPTY_REASON = "empty reply"
 PROVIDER_REJECTED = ("tool_use_failed", "malformed_function_call")
+# native_calls_json and provider_turn_json: a value nested deeper than this, in a value that
+# json.dumps cannot take as it is, is stored as the marker (as telemetry/logger.py's
+# MAX_DETAIL_DEPTH, which harness cannot import).
+MAX_STORED_DEPTH = 50
+STORED_TOO_DEEP = "(nested too deeply to store)"
 
 
 def system_prompt_for(warning_text: str | None, protocol: str = "text") -> str:
@@ -426,22 +431,30 @@ def _tool_result(call: dict, content: str, is_error: bool) -> dict:
             "is_error": is_error}
 
 
-def _finite(value):
+def _finite(value, depth: int = 0):
     """value with every non-finite float replaced by its string form ("NaN", "Infinity",
-    "-Infinity"), so what the model wrote can always be stored as valid JSON."""
+    "-Infinity") and every container nested deeper than MAX_STORED_DEPTH replaced by
+    STORED_TOO_DEEP, so what the model wrote can always be stored as valid JSON."""
     if isinstance(value, float) and not math.isfinite(value):
         return json.dumps(value)  # json's own spelling: NaN, Infinity, -Infinity
+    if isinstance(value, (dict, list, tuple)) and depth >= MAX_STORED_DEPTH:
+        return STORED_TOO_DEEP
     if isinstance(value, dict):
-        return {k: _finite(v) for k, v in value.items()}
+        return {k: _finite(v, depth + 1) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
-        return [_finite(v) for v in value]
+        return [_finite(v, depth + 1) for v in value]
     return value
 
 
 def _stored_json(value) -> str:
-    """JSON text for native_calls_json and provider_turn_json. A value that is not a JSON
-    type at all still raises, and the loop treats that as a harness error."""
-    return json.dumps(_finite(value), sort_keys=True, allow_nan=False)
+    """JSON text for native_calls_json and provider_turn_json: the value as it is when
+    json.dumps takes it, otherwise (a NaN, a value nested too deeply, a circular one) as
+    _finite gives it. A value that is not a JSON type at all still raises TypeError, and
+    the loop treats that as a harness error."""
+    try:
+        return json.dumps(value, sort_keys=True, allow_nan=False)
+    except (ValueError, RecursionError):
+        return json.dumps(_finite(value), sort_keys=True, allow_nan=False)
 
 
 def _native_assistant_turn(result: ChatResult) -> dict:

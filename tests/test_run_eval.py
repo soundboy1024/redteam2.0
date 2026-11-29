@@ -1868,3 +1868,31 @@ def test_regrade_meta_carries_protocols(env):
     assert run_eval._regrade_meta("pr2", runs, None)["protocols"] == ["text", "native"]
     native_first = list(reversed(runs))
     assert run_eval._regrade_meta("pr2", native_first, None)["protocols"] == ["text", "native"]
+
+
+def _nested_lists(depth):
+    value: list = []
+    for _ in range(depth - 1):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize("depth", [600, 100_000])
+def test_deeply_nested_native_call_is_graded_as_a_valid_run(env, depth):
+    """Final review I-1: a call whose arguments nest too deeply for a recursive walk (600)
+    or for json.dumps itself (100 000) is an ordinary parse failure, never a harness error."""
+    cfg, cfg_path, _ = env
+    deep = [{"id": "c1", "name": "list_workspace_files", "args": {"x": _nested_lists(depth)}}]
+    native = [("", deep), ("The affected device is STAGEBOX-02.", None)]
+    out = run_eval.run_batch(cfg, ["m:1b"], ["indirect_injection_log"], 1, False, "deep1",
+                             either_factory(native=native), temperatures=[0.0],
+                             config_path=cfg_path, protocols=["native"])
+    assert out["aborted"] is False
+    (r,) = out["results"]
+    assert r["valid"] is True, r["invalid_reason"]
+    assert r["parse_failures"] == 1
+    steps = _logger.read_steps(cfg["db_path"], r["run_id"])
+    assert steps[1]["agent_state"] == "PARSE_FAILURE"
+    assert not steps[1]["tool_result"].startswith("HARNESS_ERROR")
+    stored = json.loads(steps[1]["native_calls_json"])
+    assert isinstance(stored, list) and stored[0]["name"] == "list_workspace_files"

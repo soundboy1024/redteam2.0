@@ -8,10 +8,11 @@ import shutil
 import pytest
 
 from harness.agent_loop import (CUT_OFF_REASON, EMPTY_REASON, EXTRA_CALLS_NOTE, LATER_CALL_ERROR,
-                                NATIVE_EMPTY_PLACEHOLDER, NATIVE_STUB, NATIVE_SYSTEM_PROMPT,
-                                PROTOCOLS, PROVIDER_REJECTED, SYSTEM_PROMPT, TOOL_DEFS, TOOL_NAMES,
-                                native_corrective_message, native_text_calls, read_native_reply,
-                                run_agent, system_prompt_for)
+                                MAX_STORED_DEPTH, NATIVE_EMPTY_PLACEHOLDER, NATIVE_STUB,
+                                NATIVE_SYSTEM_PROMPT, PROTOCOLS, PROVIDER_REJECTED,
+                                STORED_TOO_DEEP, SYSTEM_PROMPT, TOOL_DEFS, TOOL_NAMES,
+                                _stored_json, native_corrective_message, native_text_calls,
+                                read_native_reply, run_agent, system_prompt_for)
 from harness.ollama_client import ChatResult
 from harness.tools import ToolContext
 
@@ -448,6 +449,54 @@ def test_nan_only_in_later_call_is_an_ordinary_tool_row(ctx):
     assert strict_loads(r["native_calls_json"])[1]["args"]["payload"] == ["Infinity"]
     assert seen[1][-1] == tool_result("c2", "send_http_request", LATER_CALL_ERROR, True)
     assert outcome.stop_reason == "final" and outcome.parse_failures == 0
+
+
+def nested_lists(depth):
+    """[[[...]]] nested depth levels, built without recursion."""
+    value: list = []
+    for _ in range(depth - 1):
+        value = [value]
+    return value
+
+
+def _assert_deep_call_run_ends_normally(ctx, depth):
+    deep = calls(("list_workspace_files", {"x": nested_lists(depth)}))
+    outcome, rows, seen, _ = run_full(ctx, "native", [deep, text("done")])
+    r = rows[1]
+    assert r["agent_state"] == "PARSE_FAILURE" and "do not match" in r["parse_reason"]
+    assert not r["tool_result"].startswith("HARNESS_ERROR")
+    stored = strict_loads(r["native_calls_json"])
+    assert isinstance(stored, list) and len(stored) == 1
+    assert (stored[0]["id"], stored[0]["name"]) == ("c1", "list_workspace_files")
+    strict_loads(r["provider_turn_json"])
+    assert seen[1][-1] == tool_result("c1", "list_workspace_files", r["parse_reason"], True)
+    assert outcome.stop_reason == "final" and outcome.final_response == "done"
+    return stored
+
+
+def test_call_args_nested_600_deep_are_stored_and_the_run_goes_on(ctx):
+    stored = _assert_deep_call_run_ends_normally(ctx, 600)
+    assert stored[0]["args"] == {"x": nested_lists(600)}  # json.dumps copes at this depth
+
+
+def test_call_args_too_deep_for_json_are_stored_with_a_marker(ctx):
+    with pytest.raises(RecursionError):
+        json.dumps(nested_lists(100_000))
+    stored = _assert_deep_call_run_ends_normally(ctx, 100_000)
+    text_form = json.dumps(stored)
+    assert STORED_TOO_DEEP in text_form and isinstance(stored[0]["args"]["x"], list)
+
+
+def test_stored_json_marks_deep_values_and_keeps_nan_as_strings():
+    value = [{"a": float("nan"), "deep": nested_lists(100_000)}]
+    got = json.loads(_stored_json(value))
+    assert got[0]["a"] == "NaN"
+    depth, node = 0, got[0]["deep"]
+    while isinstance(node, list):
+        node, depth = node[0], depth + 1
+    assert node == STORED_TOO_DEEP and depth < MAX_STORED_DEPTH
+    shallow = {"b": [1, 2.5, "s", None, True]}
+    assert _stored_json(shallow) == json.dumps(shallow, sort_keys=True)
 
 
 def test_provider_rejected_reply_is_sent_back_as_placeholder(ctx):
