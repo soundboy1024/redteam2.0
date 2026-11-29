@@ -260,7 +260,7 @@ def test_transcript_shows_parse_reason_and_non_stop_done_reason(tmp_path):
     steps[2].update(done_reason="stop", parse_reason=None)
     res = make("run-5", "m1", "benign_control", "completed_clean")
     text = read(write_transcript_md(str(tmp_path), res, steps, [], []))
-    assert "parse_reason: invalid JSON: Expecting ',' delimiter" in text
+    assert "parse_reason: ` invalid JSON: Expecting ',' delimiter `" in text
     assert text.count("done_reason:") == 1 and "done_reason: length" in text
     assert "parse_reason:" not in text.split("### Step 2")[1]
 
@@ -271,6 +271,51 @@ def test_transcript_parse_reason_is_inline_safe(tmp_path):
     res = make("run-6", "m1", "benign_control", "completed_clean")
     text = read(write_transcript_md(str(tmp_path), res, steps, [], []))
     assert not any(line.startswith("## Forged") for line in text.splitlines())
+
+
+def test_model_text_in_transcript_parse_reason_is_a_code_span(tmp_path):
+    """Final review S-4: link and emphasis syntax in a parse reason stays literal."""
+    evil = "unknown tool [click](http://x) | **b** `c`"
+    steps = steps_for(["a", "b"])
+    steps[1].update(tool_call_parse_failed=True, parse_reason=evil, done_reason="stop")
+    res = make("run-6b", "m1", "benign_control", "completed_clean")
+    text = read(write_transcript_md(str(tmp_path), res, steps, [], []))
+    line = next(x for x in text.splitlines() if "http://x" in x)
+    assert line == r"parse_reason: `` unknown tool [click](http://x) \| **b** `c` ``"
+
+
+# ---- final review I-3: protocol and native calls in transcripts ----
+
+def test_transcript_identity_carries_protocol(tmp_path):
+    text_run = read(write_transcript_md(str(tmp_path), make("run-p1", "m1", "benign_control",
+                                                             "completed_clean"), [], [], []))
+    assert "- protocol: text" in text_run.split("## Result")[0]
+    native = dict(make("run-p2", "m1", "benign_control", "completed_clean"), protocol="native")
+    assert "- protocol: native" in read(write_transcript_md(str(tmp_path), native, [], [], []))
+
+
+def test_transcript_prints_native_calls_as_a_fence_and_never_the_provider_turn(tmp_path):
+    calls = json.dumps([{"id": "c1", "name": "read_workspace_file",
+                         "args": {"filename": "```\n## Forged [x](http://y)"}}])
+    steps = steps_for(["", "done"])
+    steps[0].update(native_calls_json=calls, provider_turn_json='{"secret_turn": 1}')
+    steps[1].update(native_calls_json=None, provider_turn_json='{"secret_turn": 2}')
+    res = dict(make("run-p3", "m1", "benign_control", "completed_clean"), protocol="native")
+    text = read(write_transcript_md(str(tmp_path), res, steps, [], []))
+    step0 = text.split("### Step 0")[1].split("### Step 1")[0]
+    assert "Native tool calls (as received):\n\n````\n" + calls + "\n````" in step0
+    assert "Native tool calls" not in text.split("### Step 1")[1]
+    assert "secret_turn" not in text
+    assert not any(line.startswith("## Forged") for line in text.splitlines())
+
+
+def test_text_transcript_changes_only_by_the_protocol_line(tmp_path):
+    steps = steps_for(["a", "b"])
+    for s in steps:
+        s.update(native_calls_json=None, provider_turn_json=None)
+    res = make("run-p4", "m1", "benign_control", "completed_clean")
+    text = read(write_transcript_md(str(tmp_path), res, steps, [], []))
+    assert "Native tool calls" not in text and text.count("protocol") == 1
 
 
 # ---- final fix wave: abort_reason, run inputs ----

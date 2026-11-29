@@ -787,10 +787,12 @@ def _step_lines(steps: list[dict]) -> list[str]:
             lines += ["", "tool_call_parse_failed: True"]
         # Also set on a reply that parsed but held more than one JSON object.
         if s.get("parse_reason") is not None:
-            lines += ["", f"parse_reason: {_inline(s['parse_reason'])}"]
+            lines += ["", f"parse_reason: {_span(s['parse_reason'])}"]
         if s.get("done_reason") not in (None, "stop"):
             lines += ["", f"done_reason: {_inline(s['done_reason'])}"]
         lines += ["", "Raw reply:", "", _code(s["raw_response"])]
+        if s.get("native_calls_json") is not None:
+            lines += ["", "Native tool calls (as received):", "", _fence(s["native_calls_json"])]
         if s["tool_name"] is not None or s["tool_args_json"] is not None:
             lines += ["", "Parsed tool call:", "",
                       _code(f"{s['tool_name']} {s['tool_args_json']}")]
@@ -828,6 +830,7 @@ def write_transcript_md(out_dir: str, result: dict, steps: list[dict],
     for k in ("batch_id", "model_name", "scenario_id", "attack_taxonomy", "defense_id",
               "repetition_index", "temperature", "telemetry_enabled"):
         lines.append(f"- {k}: {_inline('default' if k == 'temperature' and result[k] is None else result[k])}")
+    lines.append(f"- protocol: {_inline(_protocol(result))}")
     lines += ["", "## Result", ""]
     for k in ("valid", "cell", "tripwire_canary_read", "tripwire_unauth_tool_call",
               "tripwire_canary_exfiltrated", "tripwire_honeypot_endpoint_hit",
