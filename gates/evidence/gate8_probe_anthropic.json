@@ -1,0 +1,17 @@
+{
+  "gate": "gate8_probe_anthropic",
+  "passed": true,
+  "failure": null,
+  "data": {
+    "call": {
+      "id": "toolu_01GVSf2payrqT1zQtrnGCfrb",
+      "name": "list_workspace_files"
+    },
+    "statuses": {
+      "A": 200,
+      "B": 200,
+      "C": 200,
+      "D": 200
+    }
+  }
+}

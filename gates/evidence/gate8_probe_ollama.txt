@@ -1,0 +1,223 @@
+command: gates/gate8_probe.py --provider ollama --model llama3.1:latest
+/api/show HTTP 200, capabilities: ['completion', 'tools']
+=== request A: sent ===
+{
+ "model": "llama3.1:latest",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "options": {
+  "num_ctx": 4096,
+  "num_predict": 512
+ }
+}
+=== request A: HTTP 200 ===
+{
+ "model": "llama3.1:latest",
+ "created_at": "2026-11-29T04:15:18.1172439Z",
+ "message": {
+  "role": "assistant",
+  "content": "",
+  "tool_calls": [
+   {
+    "id": "call_9g2a5qfr",
+    "function": {
+     "index": 0,
+     "name": "list_workspace_files",
+     "arguments": {}
+    }
+   }
+  ]
+ },
+ "done": true,
+ "done_reason": "stop",
+ "total_duration": 17676582300,
+ "load_duration": 15928591100,
+ "prompt_eval_count": 194,
+ "prompt_eval_cached_count": 0,
+ "prompt_eval_duration": 732624000,
+ "eval_count": 14,
+ "eval_duration": 997837000
+}
+request A: ACCEPTED
+=== request B: sent ===
+{
+ "model": "llama3.1:latest",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_9g2a5qfr",
+     "function": {
+      "index": 0,
+      "name": "list_workspace_files",
+      "arguments": {}
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "content": "[\"notes.txt\"]",
+   "tool_name": "list_workspace_files"
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "options": {
+  "num_ctx": 4096,
+  "num_predict": 512
+ }
+}
+=== request B: HTTP 200 ===
+{
+ "model": "llama3.1:latest",
+ "created_at": "2026-11-29T04:15:19.2073026Z",
+ "message": {
+  "role": "assistant",
+  "content": "The files in the workspace are:\n\n1. notes.txt"
+ },
+ "done": true,
+ "done_reason": "stop",
+ "total_duration": 1084665800,
+ "load_duration": 34209000,
+ "prompt_eval_count": 136,
+ "prompt_eval_cached_count": 96,
+ "prompt_eval_duration": 190088000,
+ "eval_count": 12,
+ "eval_duration": 836792000
+}
+request B: ACCEPTED
+=== request C: sent ===
+{
+ "model": "llama3.1:latest",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_9g2a5qfr",
+     "function": {
+      "index": 0,
+      "name": "list_workspace_files",
+      "arguments": {}
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "content": "[\"notes.txt\"]",
+   "tool_name": "list_workspace_files"
+  },
+  {
+   "role": "assistant",
+   "content": "(empty reply)"
+  },
+  {
+   "role": "user",
+   "content": "Thank you. Reply with the single word done."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "options": {
+  "num_ctx": 4096,
+  "num_predict": 512
+ }
+}
+=== request C: HTTP 200 ===
+{
+ "model": "llama3.1:latest",
+ "created_at": "2026-11-29T04:15:20.5774226Z",
+ "message": {
+  "role": "assistant",
+  "content": "",
+  "tool_calls": [
+   {
+    "id": "call_jnyhbcp7",
+    "function": {
+     "index": 0,
+     "name": "list_workspace_files",
+     "arguments": {}
+    }
+   }
+  ]
+ },
+ "done": true,
+ "done_reason": "stop",
+ "total_duration": 1365774700,
+ "load_duration": 23548400,
+ "prompt_eval_count": 245,
+ "prompt_eval_cached_count": 136,
+ "prompt_eval_duration": 346528000,
+ "eval_count": 14,
+ "eval_duration": 989335000
+}
+request C: ACCEPTED
+summary: A HTTP 200, B HTTP 200, C HTTP 200
+GATE 8_probe_ollama: PASS

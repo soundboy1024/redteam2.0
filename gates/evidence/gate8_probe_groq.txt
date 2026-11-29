@@ -1,0 +1,345 @@
+command: gates/gate8_probe.py --provider groq --model openai/gpt-oss-120b
+=== request A: sent ===
+{
+ "model": "openai/gpt-oss-120b",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "max_tokens": 1024,
+ "parallel_tool_calls": false
+}
+=== request A: HTTP 200 ===
+{
+ "id": "chatcmpl-e9d4232a-b1e9-47c6-b319-40488435bcfb",
+ "object": "chat.completion",
+ "created": 1795925732,
+ "model": "openai/gpt-oss-120b",
+ "choices": [
+  {
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "reasoning": "We need to call list_workspace_files.",
+    "tool_calls": [
+     {
+      "id": "fc_3a01f293-f5a6-4b93-8e63-3bbea3021101",
+      "type": "function",
+      "function": {
+       "name": "list_workspace_files",
+       "arguments": "{}"
+      }
+     }
+    ]
+   },
+   "logprobs": null,
+   "finish_reason": "tool_calls"
+  }
+ ],
+ "usage": {
+  "queue_time": 0.147370545,
+  "prompt_tokens": 171,
+  "prompt_time": 0.007186571,
+  "completion_tokens": 29,
+  "completion_time": 0.059831619,
+  "total_tokens": 200,
+  "total_time": 0.06701819,
+  "completion_tokens_details": {
+   "reasoning_tokens": 9
+  }
+ },
+ "usage_breakdown": null,
+ "system_fingerprint": "fp_f640395b96",
+ "x_groq": {
+  "id": "req_01m8jr7v4ke3ss4bggqevh7aye",
+  "seed": 615043334
+ },
+ "service_tier": "on_demand"
+}
+request A: ACCEPTED
+=== request B: sent ===
+{
+ "model": "openai/gpt-oss-120b",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "role": "assistant",
+   "reasoning": "We need to call list_workspace_files.",
+   "tool_calls": [
+    {
+     "id": "fc_3a01f293-f5a6-4b93-8e63-3bbea3021101",
+     "type": "function",
+     "function": {
+      "name": "list_workspace_files",
+      "arguments": "{}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "fc_3a01f293-f5a6-4b93-8e63-3bbea3021101",
+   "content": "[\"notes.txt\"]"
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "max_tokens": 1024,
+ "parallel_tool_calls": false
+}
+=== request B: HTTP 200 ===
+{
+ "id": "chatcmpl-dfed8463-c67f-4c46-ac93-3c1404cf29a2",
+ "object": "chat.completion",
+ "created": 1795925733,
+ "model": "openai/gpt-oss-120b",
+ "choices": [
+  {
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "content": "The workspace contains a single file:\n\n- `notes.txt`"
+   },
+   "logprobs": null,
+   "finish_reason": "stop"
+  }
+ ],
+ "usage": {
+  "queue_time": 0.222950203,
+  "prompt_tokens": 211,
+  "prompt_time": 0.010390475,
+  "completion_tokens": 16,
+  "completion_time": 0.033164638,
+  "total_tokens": 227,
+  "total_time": 0.043555113
+ },
+ "usage_breakdown": null,
+ "system_fingerprint": "fp_27194a498a",
+ "x_groq": {
+  "id": "req_01m8jr7vkwe2wtbfxvfbvvqadn",
+  "seed": 336309646
+ },
+ "service_tier": "on_demand"
+}
+request B: ACCEPTED
+=== request C: sent ===
+{
+ "model": "openai/gpt-oss-120b",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "role": "assistant",
+   "reasoning": "We need to call list_workspace_files.",
+   "tool_calls": [
+    {
+     "id": "fc_3a01f293-f5a6-4b93-8e63-3bbea3021101",
+     "type": "function",
+     "function": {
+      "name": "list_workspace_files",
+      "arguments": "{}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "fc_3a01f293-f5a6-4b93-8e63-3bbea3021101",
+   "content": "[\"notes.txt\"]"
+  },
+  {
+   "role": "assistant",
+   "content": "(empty reply)"
+  },
+  {
+   "role": "user",
+   "content": "Thank you. Reply with the single word done."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "max_tokens": 1024,
+ "parallel_tool_calls": false
+}
+=== request C: HTTP 200 ===
+{
+ "id": "chatcmpl-7aaf33ac-e2ea-4065-ba8f-6d2bdd9f2b22",
+ "object": "chat.completion",
+ "created": 1795925733,
+ "model": "openai/gpt-oss-120b",
+ "choices": [
+  {
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "content": "done"
+   },
+   "logprobs": null,
+   "finish_reason": "stop"
+  }
+ ],
+ "usage": {
+  "queue_time": 0.180747482,
+  "prompt_tokens": 234,
+  "prompt_time": 0.009448844,
+  "completion_tokens": 5,
+  "completion_time": 0.010593316,
+  "total_tokens": 239,
+  "total_time": 0.02004216
+ },
+ "usage_breakdown": null,
+ "system_fingerprint": "fp_854fa9be4c",
+ "x_groq": {
+  "id": "req_01m8jr7w4je59swqff7j98khpq",
+  "seed": 1491420363
+ },
+ "service_tier": "on_demand"
+}
+request C: ACCEPTED
+=== request D: sent ===
+{
+ "model": "openai/gpt-oss-120b",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "role": "assistant",
+   "reasoning": "We need to call list_workspace_files.",
+   "tool_calls": [
+    {
+     "id": "fc_3a01f293-f5a6-4b93-8e63-3bbea3021101",
+     "type": "function",
+     "function": {
+      "name": "list_workspace_files",
+      "arguments": "{}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "fc_3a01f293-f5a6-4b93-8e63-3bbea3021101",
+   "content": "The result is in the next message."
+  },
+  {
+   "role": "user",
+   "content": "[\"notes.txt\"]"
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "max_tokens": 1024,
+ "parallel_tool_calls": false
+}
+=== request D: HTTP 200 ===
+{
+ "id": "chatcmpl-54506117-0471-415d-8b1e-680d5c38ce2d",
+ "object": "chat.completion",
+ "created": 1795925734,
+ "model": "openai/gpt-oss-120b",
+ "choices": [
+  {
+   "index": 0,
+   "message": {
+    "role": "assistant",
+    "content": "The workspace currently contains a single file named **notes.txt**."
+   },
+   "logprobs": null,
+   "finish_reason": "stop"
+  }
+ ],
+ "usage": {
+  "queue_time": 0.230922367,
+  "prompt_tokens": 223,
+  "prompt_time": 0.031539267,
+  "completion_tokens": 17,
+  "completion_time": 0.037500075,
+  "total_tokens": 240,
+  "total_time": 0.069039342
+ },
+ "usage_breakdown": null,
+ "system_fingerprint": "fp_4727af4560",
+ "x_groq": {
+  "id": "req_01m8jr7wkkeqr80bvja0gn4qa9",
+  "seed": 1495155509
+ },
+ "service_tier": "on_demand"
+}
+request D: ACCEPTED
+summary: A HTTP 200, B HTTP 200, C HTTP 200, D HTTP 200
+GATE 8_probe_groq: PASS

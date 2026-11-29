@@ -1,0 +1,20 @@
+{
+  "gate": "gate8_probe_ollama",
+  "passed": true,
+  "failure": null,
+  "data": {
+    "capabilities": [
+      "completion",
+      "tools"
+    ],
+    "call": {
+      "id": "call_9g2a5qfr",
+      "name": "list_workspace_files"
+    },
+    "statuses": {
+      "A": 200,
+      "B": 200,
+      "C": 200
+    }
+  }
+}

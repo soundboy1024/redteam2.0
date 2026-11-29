@@ -1,0 +1,17 @@
+{
+  "gate": "gate8_probe_groq",
+  "passed": true,
+  "failure": null,
+  "data": {
+    "call": {
+      "id": "fc_3a01f293-f5a6-4b93-8e63-3bbea3021101",
+      "name": "list_workspace_files"
+    },
+    "statuses": {
+      "A": 200,
+      "B": 200,
+      "C": 200,
+      "D": 200
+    }
+  }
+}

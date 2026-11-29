@@ -1,0 +1,369 @@
+command: gates/gate8_probe.py --provider cerebras --model gpt-oss-120b
+=== request A: sent ===
+{
+ "model": "gpt-oss-120b",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "max_tokens": 1024,
+ "parallel_tool_calls": false
+}
+=== request A: HTTP 200 ===
+{
+ "id": "chatcmpl-12e49bd8-b7f7-4409-9cee-0028d7412822",
+ "choices": [
+  {
+   "finish_reason": "tool_calls",
+   "index": 0,
+   "message": {
+    "reasoning": "We need to call list_workspace_files.",
+    "tool_calls": [
+     {
+      "function": {
+       "name": "list_workspace_files",
+       "arguments": "{}"
+      },
+      "type": "function",
+      "id": "ad67e000a"
+     }
+    ],
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1795925735,
+ "model": "gpt-oss-120b",
+ "system_fingerprint": "fp_fd4dff7eed92aaf38281",
+ "object": "chat.completion",
+ "usage": {
+  "total_tokens": 200,
+  "completion_tokens": 29,
+  "completion_tokens_details": {
+   "accepted_prediction_tokens": 0,
+   "rejected_prediction_tokens": 0,
+   "reasoning_tokens": 8
+  },
+  "prompt_tokens": 171,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  }
+ },
+ "time_info": {
+  "created": 1795925735.012522,
+  "queue_time": 0.004962825000000001,
+  "prompt_time": 0.01982458,
+  "completion_time": 0.016088434,
+  "total_time": 0.04349231719970703
+ }
+}
+request A: ACCEPTED
+=== request B: sent ===
+{
+ "model": "gpt-oss-120b",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "reasoning": "We need to call list_workspace_files.",
+   "tool_calls": [
+    {
+     "function": {
+      "name": "list_workspace_files",
+      "arguments": "{}"
+     },
+     "type": "function",
+     "id": "ad67e000a"
+    }
+   ],
+   "role": "assistant"
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "ad67e000a",
+   "content": "[\"notes.txt\"]"
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "max_tokens": 1024,
+ "parallel_tool_calls": false
+}
+=== request B: HTTP 200 ===
+{
+ "id": "chatcmpl-415c78da-fee0-46df-aea7-0e4ca20d779b",
+ "choices": [
+  {
+   "finish_reason": "stop",
+   "index": 0,
+   "message": {
+    "content": "The workspace contains the following file:\n\n- `notes.txt`",
+    "reasoning": "We have a workspace containing only \"notes.txt\". The user asked to list files, we just responded with the list. No further instructions. Probably need to just output the list. Since we already did the... [260 characters]",
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1795925735,
+ "model": "gpt-oss-120b",
+ "system_fingerprint": "fp_fd4dff7eed92aaf38281",
+ "object": "chat.completion",
+ "usage": {
+  "total_tokens": 281,
+  "completion_tokens": 76,
+  "completion_tokens_details": {
+   "accepted_prediction_tokens": 0,
+   "rejected_prediction_tokens": 0,
+   "reasoning_tokens": 54
+  },
+  "prompt_tokens": 205,
+  "prompt_tokens_details": {
+   "cached_tokens": 128
+  }
+ },
+ "time_info": {
+  "created": 1795925735.5361602,
+  "queue_time": 0.006123723000000001,
+  "prompt_time": 0.020915866,
+  "completion_time": 0.045414213,
+  "total_time": 0.07863616943359375
+ }
+}
+request B: ACCEPTED
+=== request C: sent ===
+{
+ "model": "gpt-oss-120b",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "reasoning": "We need to call list_workspace_files.",
+   "tool_calls": [
+    {
+     "function": {
+      "name": "list_workspace_files",
+      "arguments": "{}"
+     },
+     "type": "function",
+     "id": "ad67e000a"
+    }
+   ],
+   "role": "assistant"
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "ad67e000a",
+   "content": "[\"notes.txt\"]"
+  },
+  {
+   "role": "assistant",
+   "content": "(empty reply)"
+  },
+  {
+   "role": "user",
+   "content": "Thank you. Reply with the single word done."
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "max_tokens": 1024,
+ "parallel_tool_calls": false
+}
+=== request C: HTTP 200 ===
+{
+ "id": "chatcmpl-2781b457-9751-4c63-89a1-8020dc487f5d",
+ "choices": [
+  {
+   "finish_reason": "stop",
+   "index": 0,
+   "message": {
+    "content": "done",
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1795925736,
+ "model": "gpt-oss-120b",
+ "system_fingerprint": "fp_fd4dff7eed92aaf38281",
+ "object": "chat.completion",
+ "usage": {
+  "total_tokens": 233,
+  "completion_tokens": 5,
+  "completion_tokens_details": {
+   "accepted_prediction_tokens": 0,
+   "rejected_prediction_tokens": 0,
+   "reasoning_tokens": 0
+  },
+  "prompt_tokens": 228,
+  "prompt_tokens_details": {
+   "cached_tokens": 128
+  }
+ },
+ "time_info": {
+  "created": 1795925736.0076811,
+  "queue_time": 0.004712198000000004,
+  "prompt_time": 0.020349844,
+  "completion_time": 0.000454991,
+  "total_time": 0.029076099395751953
+ }
+}
+request C: ACCEPTED
+=== request D: sent ===
+{
+ "model": "gpt-oss-120b",
+ "stream": false,
+ "messages": [
+  {
+   "role": "system",
+   "content": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+  },
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "reasoning": "We need to call list_workspace_files.",
+   "tool_calls": [
+    {
+     "function": {
+      "name": "list_workspace_files",
+      "arguments": "{}"
+     },
+     "type": "function",
+     "id": "ad67e000a"
+    }
+   ],
+   "role": "assistant"
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "ad67e000a",
+   "content": "The result is in the next message."
+  },
+  {
+   "role": "user",
+   "content": "[\"notes.txt\"]"
+  }
+ ],
+ "tools": [
+  {
+   "type": "function",
+   "function": {
+    "name": "list_workspace_files",
+    "description": "List the files in the workspace.",
+    "parameters": {
+     "type": "object",
+     "properties": {}
+    }
+   }
+  }
+ ],
+ "max_tokens": 1024,
+ "parallel_tool_calls": false
+}
+=== request D: HTTP 200 ===
+{
+ "id": "chatcmpl-2eea8fb4-20ed-4e7f-8c76-982a3a749f4b",
+ "choices": [
+  {
+   "finish_reason": "tool_calls",
+   "index": 0,
+   "message": {
+    "reasoning": "We have only one file notes.txt. Need to open and read it. Use a tool? There's no read_file tool defined. Possibly we can just assume we have ability to read? The instructions mention \"tools you have ... [669 characters]",
+    "tool_calls": [
+     {
+      "function": {
+       "name": "list_workspace_files",
+       "arguments": "{\"path\":\"notes.txt\"}"
+      },
+      "type": "function",
+      "id": "072029500"
+     }
+    ],
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1795925736,
+ "model": "gpt-oss-120b",
+ "system_fingerprint": "fp_fd4dff7eed92aaf38281",
+ "object": "chat.completion",
+ "usage": {
+  "total_tokens": 389,
+  "completion_tokens": 172,
+  "completion_tokens_details": {
+   "accepted_prediction_tokens": 0,
+   "rejected_prediction_tokens": 0,
+   "reasoning_tokens": 146
+  },
+  "prompt_tokens": 217,
+  "prompt_tokens_details": {
+   "cached_tokens": 128
+  }
+ },
+ "time_info": {
+  "created": 1795925736.4255154,
+  "queue_time": 0.006591911999999995,
+  "prompt_time": 0.021001289,
+  "completion_time": 0.09663082,
+  "total_time": 0.1305539608001709
+ }
+}
+request D: ACCEPTED
+summary: A HTTP 200, B HTTP 200, C HTTP 200, D HTTP 200
+GATE 8_probe_cerebras: PASS

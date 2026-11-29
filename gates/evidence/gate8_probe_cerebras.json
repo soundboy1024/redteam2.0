@@ -1,0 +1,17 @@
+{
+  "gate": "gate8_probe_cerebras",
+  "passed": true,
+  "failure": null,
+  "data": {
+    "call": {
+      "id": "ad67e000a",
+      "name": "list_workspace_files"
+    },
+    "statuses": {
+      "A": 200,
+      "B": 200,
+      "C": 200,
+      "D": 200
+    }
+  }
+}

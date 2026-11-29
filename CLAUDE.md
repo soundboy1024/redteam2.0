@@ -472,12 +472,14 @@ The defense warning text is added to the end, as in 4.10. The tools are describe
 
 One loop. `run_agent` stays the only loop and holds a neutral transcript of four kinds of turn: system, user, assistant (text, calls, and the provider's own assistant message) and tool_result (call id, name, text, error flag). Each client turns it into its provider's request. The provider's assistant message is sent back unchanged on the next request, thinking blocks and thought signatures included; the transcript is append-only. When there is nothing to send back (a refusal, a blocked prompt, thinking only, Google's malformed-call ending, a Groq 400) the fixed text "(empty reply)" is sent as the assistant turn, as in 4.7; the run log keeps what was really received.
 
-How each client sends it. From the providers' documentation; the Gate 8 probe confirms each shape live before the client code is written, and this table is corrected from the probe's output.
+How each client sends it. Confirmed live by the Gate 8 probe on 2026-11-28 (`gates/evidence/gate8_probe_<provider>.txt`; models `claude-haiku-4-5`, `openai/gpt-oss-120b` on Groq, `gpt-oss-120b` on Cerebras, `gemini-3.8-flash`, `llama3.1`). Every provider accepted its own assistant message sent back unchanged, the placeholder turn, and (hosted) the `native_user` shape.
 
     anthropic        tools [{name, description, input_schema}], tool_choice {type "auto", disable_parallel_tool_use true}; the call is a tool_use block; the result is a tool_result block in a user message
     groq, cerebras   tools [{type "function", function {...}}], parallel_tool_calls false; the call is in message.tool_calls, arguments as a JSON string; the result is a message with role tool
     google           tools [{functionDeclarations [...]}]; the call is a functionCall part; the result is a functionResponse part
     ollama           tools [{type "function", function {...}}]; the call is in message.tool_calls, arguments as an object; the result is a message with role tool
+
+What the probe added to the documentation: Google and Ollama also give each call an `id` (it is used when present; a call without one is numbered `call_1`, `call_2` by the client). Groq and Cerebras leave `content` out of a message that holds a call and add a `reasoning` field, which is sent back unchanged with the rest. With a tool call, Anthropic's stop reason is `tool_use` and Groq's and Cerebras's finish reason is `tool_calls`; both are recorded as received. Ollama's `/api/show` lists what a model can do under `capabilities`; `tools` in that list means it can use tools.
 
 Anthropic's tool_result block sits inside a message whose role is user; the block type is what marks it. "Tool-result position" therefore means inside a tool-result element (a tool_result block, a tool message, a functionResponse part) and never in plain user text.
 
