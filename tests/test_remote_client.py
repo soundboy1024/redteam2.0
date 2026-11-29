@@ -550,9 +550,176 @@ def test_anthropic_native_key_echo_is_scrubbed(session):
     assert KEY not in str(e.value)
 
 
-@pytest.mark.parametrize("model", ["groq/m", "cerebras/m", "google/gemini-3.8-flash"])
-def test_tools_not_built_for_other_providers(session, model):
+def test_tools_not_built_for_google(session):
     calls = session()
     with pytest.raises(RemoteModelError, match="native tool calling is not built yet for"):
-        native_chat([NATIVE_SYS, {"role": "user", "content": "x"}], model=model)
+        native_chat([NATIVE_SYS, {"role": "user", "content": "x"}],
+                    model="google/gemini-3.8-flash")
     assert calls == []
+
+
+# ---- native tool calling, Groq and Cerebras (Phase 8, Task 7) ----
+
+OPENAI_MODELS = ["groq/some-model", "cerebras/some-model"]
+OPENAI_CALL = {"id": "fc_1", "type": "function",
+               "function": {"name": "list_workspace_files", "arguments": "{}"}}
+USER_X = [NATIVE_SYS, {"role": "user", "content": "x"}]
+
+
+def native_body(message, finish="tool_calls"):
+    return {"choices": [{"index": 0, "message": message, "finish_reason": finish}],
+            "usage": {"prompt_tokens": 20, "completion_tokens": 7}}
+
+
+def call_message(arguments, **over):
+    entry = {**OPENAI_CALL, "function": {"name": "list_workspace_files",
+                                         "arguments": arguments}}
+    entry.update(over)
+    return {"role": "assistant", "reasoning": "r", "tool_calls": [entry]}
+
+
+def tool_use_failed_body(failed="<function=x>{bad"):
+    # Built from Groq's documented error shape; it has not been seen live.
+    return {"error": {"message": "Failed to call a function.", "type": "invalid_request_error",
+                      "code": "tool_use_failed", "failed_generation": failed}}
+
+
+@pytest.mark.parametrize("model", OPENAI_MODELS)
+def test_openai_body_without_tools_is_unchanged(session, model):
+    calls = session(FakeResp(body=openai_body()))
+    run(model=model)
+    assert calls[0]["json"] == {"model": "some-model", "messages": MSGS, "max_tokens": 4096,
+                                "seed": 3, "stream": False}
+
+
+@pytest.mark.parametrize("model", OPENAI_MODELS)
+def test_openai_native_body(session, model):
+    calls = session(FakeResp(body=native_body({"role": "assistant", "content": "ok"}, "stop")))
+    provider_msg = {"role": "assistant", "reasoning": "r", "tool_calls": [OPENAI_CALL]}
+    msgs = [NATIVE_SYS, {"role": "user", "content": "list"},
+            {"role": "assistant", "content": "", "tool_calls": [{"id": "fc_1"}],
+             "provider_turn": provider_msg},
+            {"role": "tool_result", "call_id": "fc_1", "name": "n", "content": '["a"]',
+             "is_error": False},
+            {"role": "tool_result", "call_id": "fc_2", "name": "n", "content": "nope",
+             "is_error": True},
+            {"role": "assistant", "content": "(empty reply)", "provider_turn": None},
+            {"role": "user", "content": "go on"}]
+    before = json.dumps(msgs)
+    native_chat(msgs, model=model)
+    b = calls[0]["json"]
+    assert json.dumps(msgs) == before
+    assert b["parallel_tool_calls"] is False and b["stream"] is False
+    assert b["tools"] == [{"type": "function", "function": {
+        "name": "list_workspace_files", "description": "List the files.",
+        "parameters": {"type": "object", "properties": {}}}}]
+    assert b["messages"] == [
+        {"role": "system", "content": "SYS"}, {"role": "user", "content": "list"},
+        provider_msg,
+        {"role": "tool", "tool_call_id": "fc_1", "content": '["a"]'},
+        {"role": "tool", "tool_call_id": "fc_2", "content": "ERROR: nope"},
+        {"role": "assistant", "content": "(empty reply)"},
+        {"role": "user", "content": "go on"}]
+
+
+@pytest.mark.parametrize("model", OPENAI_MODELS)
+def test_openai_native_reply_with_call(session, model):
+    msg = call_message('{"filename": "a.txt"}')
+    session(FakeResp(body=native_body(msg)))
+    r = native_chat(USER_X, model=model)
+    assert r.provider_turn == msg and r.content == "" and r.done_reason == "tool_calls"
+    assert r.tool_calls == [{"id": "fc_1", "name": "list_workspace_files",
+                             "args": {"filename": "a.txt"}}]
+    assert r.token_count == 7 and r.prompt_token_count == 20
+
+
+def test_openai_native_text_reply_has_no_calls(session):
+    msg = {"role": "assistant", "content": "done"}
+    session(FakeResp(body=native_body(msg, "length")))
+    r = native_chat(USER_X, model=GROQ)
+    assert r.tool_calls is None and r.content == "done" and r.done_reason == "length"
+    assert r.provider_turn == msg
+
+
+@pytest.mark.parametrize("arguments, args", [("", {}), ("  ", {}), ({"a": 1}, {"a": 1})])
+def test_openai_native_arguments_cases(session, arguments, args):
+    session(FakeResp(body=native_body(call_message(arguments))))
+    assert native_chat(USER_X, model=GROQ).tool_calls[0]["args"] == args
+
+
+def test_openai_native_missing_arguments_gives_empty_args(session):
+    msg = call_message("{}")
+    del msg["tool_calls"][0]["function"]["arguments"]
+    session(FakeResp(body=native_body(msg)))
+    assert native_chat(USER_X, model=GROQ).tool_calls[0]["args"] == {}
+
+
+@pytest.mark.parametrize("arguments", ['{"a": ', "not json", '{"n": NaN}', "Infinity"])
+def test_openai_native_undecodable_arguments(session, arguments):
+    session(FakeResp(body=native_body(call_message(arguments))))
+    assert native_chat(USER_X, model=GROQ).tool_calls == [
+        {"id": "fc_1", "name": "list_workspace_files", "args": None,
+         "raw_arguments": arguments}]
+
+
+@pytest.mark.parametrize("calls_value", [
+    "x", {"id": "a"}, [5],
+    [{"id": "a", "type": "function", "function": {"arguments": "{}"}}],
+    [{"id": "a", "type": "function", "function": {"name": 3, "arguments": "{}"}}],
+    [{"type": "function", "function": {"name": "n", "arguments": "{}"}}],
+    [{"id": "a", "type": "function"}],
+])
+def test_openai_native_bad_tool_calls_is_remote_error(session, calls_value):
+    session(FakeResp(body=native_body({"role": "assistant", "tool_calls": calls_value})))
+    with pytest.raises(RemoteModelError) as e:
+        native_chat(USER_X, model=GROQ)
+    assert KEY not in str(e.value)
+
+
+def test_groq_tool_use_failed_is_a_reply(session):
+    calls = session(FakeResp(status=400, body=tool_use_failed_body()))
+    r = native_chat(USER_X, model=GROQ)
+    assert len(calls) == 1   # not retried
+    assert (r.content, r.done_reason, r.tool_calls, r.provider_turn) == (
+        "<function=x>{bad", "tool_use_failed", None, None)
+    assert r.token_count is None and r.prompt_token_count is None
+    assert r.logprobs is None and r.tokens_per_sec is None and r.latency_ms >= 0
+
+
+def test_groq_tool_use_failed_without_failed_generation(session):
+    body = tool_use_failed_body()
+    del body["error"]["failed_generation"]
+    session(FakeResp(status=400, body=body))
+    assert native_chat(USER_X, model=GROQ).content == ""
+
+
+def test_groq_tool_use_failed_text_is_scrubbed(session):
+    session(FakeResp(status=400, body=tool_use_failed_body(f"leak {KEY} end")))
+    assert KEY not in native_chat(USER_X, model=GROQ).content
+
+
+def test_groq_tool_use_failed_without_tools_raises(session):
+    session(FakeResp(status=400, body=tool_use_failed_body()))
+    with pytest.raises(RemoteModelError, match="HTTP 400"):
+        run(model=GROQ)
+
+
+def test_groq_other_400_code_raises_with_tools(session):
+    body = tool_use_failed_body()
+    body["error"]["code"] = "invalid_request"
+    session(FakeResp(status=400, body=body))
+    with pytest.raises(RemoteModelError, match="HTTP 400"):
+        native_chat(USER_X, model=GROQ)
+
+
+def test_groq_400_not_json_raises_with_tools(session):
+    session(FakeResp(status=400, text="tool_use_failed"))
+    with pytest.raises(RemoteModelError, match="HTTP 400"):
+        native_chat(USER_X, model=GROQ)
+
+
+def test_cerebras_has_no_model_error_entry(session):
+    assert "cerebras" not in remote_client.TOOL_CALL_ERRORS
+    session(FakeResp(status=400, body=tool_use_failed_body()))
+    with pytest.raises(RemoteModelError, match="HTTP 400"):
+        native_chat(USER_X, model="cerebras/m")

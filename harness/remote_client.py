@@ -4,6 +4,7 @@ Must not import from traps/ or telemetry/. Every failure raises RemoteModelError
 The API key is an argument; it is never logged and never put in an exception.
 Endpoints are fixed constants below; nothing about them is configurable.
 """
+import json
 import logging
 import re
 import time
@@ -106,10 +107,29 @@ def _wait_seconds(resp, attempt: int) -> float:
     return BACKOFF_S[attempt]
 
 
+def _is_model_error(resp, model_errors: tuple) -> bool:
+    """True when the response is a (status, error code) pair the caller listed. The body
+    must be JSON with error.code; a body that is not JSON is an ordinary error."""
+    for status, code in model_errors:
+        if resp.status_code != status:
+            continue
+        try:
+            data = resp.json()
+        except ValueError:
+            return False
+        err = data.get("error") if isinstance(data, dict) else None
+        if isinstance(err, dict) and err.get("code") == code:
+            return True
+    return False
+
+
 def _send(method: str, provider: str, url: str, api_key: str, timeout_s: int, sleep,
-          *, body: dict | None = None, params: dict | None = None):
+          *, body: dict | None = None, params: dict | None = None,
+          model_errors: tuple = ()):
     """One request with bounded retry. Returns (response, wall seconds of the
-    successful attempt). Raises RemoteModelError for anything else."""
+    successful attempt). A response matching a (status, error code) pair in model_errors
+    is returned too, without a retry; the caller checks status_code. Raises
+    RemoteModelError for anything else."""
     kwargs = {"headers": _headers(provider, api_key), "timeout": timeout_s,
               "allow_redirects": False}
     if body is not None:
@@ -135,6 +155,8 @@ def _send(method: str, provider: str, url: str, api_key: str, timeout_s: int, sl
             raise RemoteModelError(f"{provider} request could not be sent: {fatal}")
         if resp is not None:
             if resp.status_code == 200:
+                return resp, elapsed
+            if _is_model_error(resp, model_errors):
                 return resp, elapsed
             if resp.status_code not in RETRY_STATUSES:
                 raise RemoteModelError(
@@ -243,7 +265,36 @@ def _anthropic_native_body(model_id: str, messages: list[dict], max_tokens: int,
     return body
 
 
-def _openai_reply(data, resp, provider: str, api_key: str) -> tuple[str, str, int, int]:
+def _reject_constant(name: str):
+    raise ValueError(f"non-finite number {name}")
+
+
+def _openai_call(entry, resp, provider: str, api_key: str) -> dict:
+    """One entry of message.tool_calls as a neutral call."""
+    fn = entry.get("function") if isinstance(entry, dict) else None
+    if (not isinstance(fn, dict) or not isinstance(entry.get("id"), str)
+            or not isinstance(fn.get("name"), str)):
+        raise _bad(provider, "has a tool call without an id string and a function.name string",
+                   resp, api_key)
+    call = {"id": entry["id"], "name": fn["name"]}
+    raw = fn.get("arguments", {})
+    if not isinstance(raw, str):
+        call["args"] = raw   # already an object (or missing): used as is
+        return call
+    if raw.strip() == "":
+        call["args"] = {}
+        return call
+    try:
+        call["args"] = json.loads(raw, parse_constant=_reject_constant)
+    except ValueError:
+        call["args"], call["raw_arguments"] = None, raw
+    return call
+
+
+def _openai_reply(data, resp, provider: str, api_key: str
+                  ) -> tuple[str, str, int, int, list | None, dict]:
+    """(text, done_reason, output tokens, input tokens, tool_calls, message). tool_calls is
+    None when the message holds none; callers sending no tools ignore the last two."""
     if not isinstance(data, dict):
         raise _bad(provider, "is not a JSON object", resp, api_key)
     choices, usage = data.get("choices"), data.get("usage")
@@ -259,7 +310,55 @@ def _openai_reply(data, resp, provider: str, api_key: str) -> tuple[str, str, in
     if (not isinstance(usage, dict) or not _is_count(usage.get("completion_tokens"))
             or not _is_count(usage.get("prompt_tokens"))):
         raise _bad(provider, "lacks usage prompt_tokens and completion_tokens", resp, api_key)
-    return (content or "", finish, usage["completion_tokens"], usage["prompt_tokens"])
+    entries = message.get("tool_calls")
+    if entries is not None and not isinstance(entries, list):
+        raise _bad(provider, "has tool_calls that is not a list", resp, api_key)
+    calls = [_openai_call(e, resp, provider, api_key) for e in entries or []]
+    return (content or "", finish, usage["completion_tokens"], usage["prompt_tokens"],
+            calls or None, message)
+
+
+def _openai_native_messages(messages: list[dict]) -> list[dict]:
+    """Neutral turns as OpenAI-style messages. Never changes the turns it is given."""
+    out = []
+    for m in messages:
+        role = m.get("role")
+        if role == "assistant":
+            turn = m.get("provider_turn")
+            out.append(turn if turn is not None
+                       else {"role": "assistant", "content": m["content"]})
+        elif role == "tool_result":
+            text = ("ERROR: " + m["content"]) if m.get("is_error") else m["content"]
+            out.append({"role": "tool", "tool_call_id": m["call_id"], "content": text})
+        else:
+            out.append({"role": role, "content": m["content"]})
+    return out
+
+
+def _openai_native_body(model_id: str, messages: list[dict], max_tokens: int, seed: int,
+                        tools: list[dict]) -> dict:
+    return {"model": model_id, "messages": _openai_native_messages(messages),
+            "max_tokens": max_tokens, "seed": seed, "stream": False,
+            "tools": [{"type": "function",
+                       "function": {"name": t["name"], "description": t["description"],
+                                    "parameters": t["parameters"]}} for t in tools],
+            "parallel_tool_calls": False}
+
+
+# (status, error.code) pairs that are the model's own failure, not an infrastructure one.
+# Groq answers 400 tool_use_failed when the model's tool call is malformed. Cerebras: none.
+TOOL_CALL_ERRORS = {"groq": ((400, "tool_use_failed"),)}
+
+
+def _tool_failure_result(resp, elapsed: float, api_key: str) -> ChatResult:
+    """A listed tool-call error as a reply with no call; failed_generation is the text."""
+    err = resp.json().get("error", {})
+    failed = err.get("failed_generation")
+    return ChatResult(
+        content=_scrub(failed, api_key) if isinstance(failed, str) else "",
+        logprobs=None, token_count=None, latency_ms=elapsed * 1000.0, tokens_per_sec=None,
+        done_reason="tool_use_failed", prompt_token_count=None,
+        tool_calls=None, provider_turn=None)
 
 
 def _google_body(messages: list[dict], temperature: float | None, seed: int,
@@ -340,7 +439,7 @@ def chat(model_name: str, messages: list[dict], *, temperature: float | None, se
     provider, model_id = split_model(model_name)
     if provider is None:
         raise RemoteModelError(f"{model_name!r} is not a hosted model name")
-    if tools is not None and provider != "anthropic":
+    if tools is not None and provider == "google":
         raise RemoteModelError(f"native tool calling is not built yet for {provider}")
     if provider == "google":
         if not GOOGLE_MODEL_ID_RE.fullmatch(model_id) or ".." in model_id:
@@ -367,13 +466,18 @@ def chat(model_name: str, messages: list[dict], *, temperature: float | None, se
             {**m, "content": EMPTY_REPLY_PLACEHOLDER}
             if m.get("role") == "assistant" and not str(m.get("content", "")).strip() else m
             for m in rest]
+    elif tools is not None:
+        body = _openai_native_body(model_id, messages, max_tokens, seed, tools)
     else:
         body = {"model": model_id, "messages": messages, "max_tokens": max_tokens,
                 "seed": seed, "stream": False}
     if temperature is not None:
         body["temperature"] = temperature
+    listed = TOOL_CALL_ERRORS.get(provider, ()) if tools is not None else ()
     resp, elapsed = _send("post", provider, PROVIDERS[provider]["chat_url"], api_key,
-                          timeout_s, sleep, body=body)
+                          timeout_s, sleep, body=body, model_errors=listed)
+    if resp.status_code != 200:
+        return _tool_failure_result(resp, elapsed, api_key)
     data = _json(resp, provider, api_key)
     tool_calls, provider_turn = None, None
     if provider == "anthropic":
@@ -382,7 +486,10 @@ def chat(model_name: str, messages: list[dict], *, temperature: float | None, se
         if tools is not None:
             tool_calls, provider_turn = calls, blocks
     else:
-        content, done, tokens, prompt_tokens = _openai_reply(data, resp, provider, api_key)
+        (content, done, tokens, prompt_tokens,
+         calls, message) = _openai_reply(data, resp, provider, api_key)
+        if tools is not None:
+            tool_calls, provider_turn = calls, message
     return ChatResult(
         content=content, logprobs=None, token_count=tokens, latency_ms=elapsed * 1000.0,
         tokens_per_sec=tokens / elapsed if tokens and elapsed else None,
