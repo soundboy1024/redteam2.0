@@ -129,7 +129,7 @@ def _neutral_calls(message: dict, raw: str) -> list[dict] | None:
         if isinstance(args, str):
             try:
                 args = json.loads(args, parse_constant=_reject_constant)
-            except ValueError:
+            except (ValueError, RecursionError):   # RecursionError: a very deeply nested string
                 calls.append({"id": call_id, "name": name, "args": None, "raw_arguments": args})
                 continue
         calls.append({"id": call_id, "name": name, "args": args})

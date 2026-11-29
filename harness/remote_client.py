@@ -286,7 +286,7 @@ def _openai_call(entry, resp, provider: str, api_key: str) -> dict:
         return call
     try:
         call["args"] = json.loads(raw, parse_constant=_reject_constant)
-    except ValueError:
+    except (ValueError, RecursionError):   # RecursionError: a very deeply nested string
         call["args"], call["raw_arguments"] = None, raw
     return call
 

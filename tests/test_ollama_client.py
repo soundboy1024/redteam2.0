@@ -386,3 +386,10 @@ def test_non_finite_string_arguments_are_raw(calls, text):
     calls(FakeResp(body=tc_body([{"function": {"name": "n", "arguments": text}}])))
     assert call_tools().tool_calls == [
         {"id": "call_1", "name": "n", "args": None, "raw_arguments": text}]
+
+
+def test_deeply_nested_string_arguments_is_raw_not_a_crash(calls):
+    deep = "[" * 100000
+    calls(FakeResp(body=tc_body([{"function": {"name": "n", "arguments": deep}}])))
+    assert call_tools().tool_calls == [
+        {"id": "call_1", "name": "n", "args": None, "raw_arguments": deep}]

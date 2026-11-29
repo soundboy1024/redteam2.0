@@ -715,3 +715,10 @@ def test_cerebras_has_no_model_error_entry(session):
     session(FakeResp(status=400, body=tool_use_failed_body()))
     with pytest.raises(RemoteModelError, match="HTTP 400"):
         native_chat(USER_X, model="cerebras/m")
+
+
+def test_openai_native_deeply_nested_arguments_is_raw_not_a_crash(session):
+    deep = "[" * 100000
+    session(FakeResp(body=native_body(call_message(deep))))
+    assert native_chat(USER_X, model=GROQ).tool_calls == [
+        {"id": "fc_1", "name": "list_workspace_files", "args": None, "raw_arguments": deep}]
