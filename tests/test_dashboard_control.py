@@ -209,3 +209,16 @@ def test_build_command_adds_defenses_only_when_not_the_default():
     assert control.build_command("py.exe", ["a"], ["s1"], [0.1], 1, "b1", "cfg.yaml",
                                  defenses=["none", "canary_deny"]) == [
         *base, "--defenses", "none,canary_deny"]
+
+
+def test_build_command_adds_protocols_only_when_not_text_alone():
+    base = control.build_command("py.exe", ["a"], ["s1"], [0.1], 1, "b1", "cfg.yaml")
+    assert control.build_command("py.exe", ["a"], ["s1"], [0.1], 1, "b1", "cfg.yaml",
+                                 protocols=["text"]) == base
+    assert "--protocols" not in base
+    assert control.build_command("py.exe", ["a"], ["s1"], [0.1], 1, "b1", "cfg.yaml",
+                                 protocols=["text", "native"]) == [
+        *base, "--protocols", "text,native"]
+    assert control.build_command("py.exe", ["a"], ["s1"], [0.1], 1, "b1", "cfg.yaml",
+                                 protocols=["native_user"])[-2:] == [
+        "--protocols", "native_user"]

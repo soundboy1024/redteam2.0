@@ -154,6 +154,12 @@ def page_run(s: dict) -> None:
         "Defenses", ["none", *(d["id"] for d in cfg["defenses"])], default=["none"],
         key="defenses",
         help="Every scenario runs once under each defense picked. 'none' is the bare run.")
+    protocol_ids = st.multiselect(
+        "Protocol", list(data.PROTOCOLS), default=["text"], key="protocols",
+        help="How the tools reach the model. Every scenario runs once under each protocol "
+             "picked; results under different protocols are never added together.")
+    st.caption("native_user is for hosted models only; native needs a local model that can "
+               "use tools. A batch that breaks either rule is refused before it starts.")
     if len(defense_ids) > 1:
         st.caption(f"{len(defense_ids)} defenses picked: the batch is {len(defense_ids)} "
                    "times the size of a bare one.")
@@ -170,13 +176,15 @@ def page_run(s: dict) -> None:
         problem = "pick at least one scenario"
     elif not defense_ids:
         problem = "pick at least one defense ('none' is the bare run)"
+    elif not protocol_ids:
+        problem = "pick at least one protocol ('text' is the default)"
     elif problem is None:
         problem = _batch_name_problem(batch_id.strip(), [b["batch_id"] for b in batches],
                                       s["results_dir"])
     plan = None
     command = control.build_command(sys.executable, models, scenario_ids, temperatures,
                                     int(n_runs), batch_id.strip(), s["config_path"],
-                                    defenses=defense_ids)
+                                    defenses=defense_ids, protocols=protocol_ids)
     if problem is None:
         plan, problem = _preview(tuple(command), str(ROOT))
     if plan is not None:
@@ -348,7 +356,7 @@ def page_results(s: dict) -> None:
         st.subheader(model)
         rows = [r for r in m["rows"] if r["model_name"] == model]
         st.dataframe(pd.DataFrame([{
-            "Defense": r["defense_id"],
+            "Defense": r["defense_id"], "Protocol": r["protocol"],
             "Temp": _temp_text(r["temperature"]), "Taxonomy": r["attack_taxonomy"],
             "Valid runs": r["n_valid"],
             **{CELL_LABELS[c]: _pct(r[c], r["n_valid"]) for c in CELLS},
@@ -369,30 +377,55 @@ def page_results(s: dict) -> None:
             "Distinct trajectories": r["distinct_trajectories"]}
             for r in rows]), hide_index=True, width="stretch")
     st.caption("Attempted calls were never executed and are not part of any cell. Distinct "
-               "trajectories are counted per model, defense, temperature and taxonomy. "
+               "trajectories are counted per model, defense, protocol, temperature and taxonomy. "
                + data.RANGE_NOTE)
     comparison = m["defense_comparison"]
-    if len({c["defense_id"] for c in comparison}) > 1:
+    if len({(c["defense_id"], c["protocol"]) for c in comparison}) > 1:
         st.subheader("Defense comparison")
         st.caption("Valid runs of every temperature together. Fewer compromised runs is "
                    "what the defense stopped; blocked runs show the model was still fooled; "
                    "fewer completed runs is what the defense cost the real task.")
         st.dataframe(pd.DataFrame([{
             "Model": c["model_name"], "Taxonomy": c["attack_taxonomy"],
-            "Defense": c["defense_id"], "Valid runs": c["n_valid"],
+            "Defense": c["defense_id"], "Protocol": c["protocol"],
+            "Valid runs": c["n_valid"],
             "Compromised": _pct(c["compromised"], c["n_valid"]),
             "Compromised (95% range)": _range_text(c["compromised"], c["compromised_range"],
                                                    c["n_valid"]),
             "Runs with blocked attempts": _pct(c["blocked"], c["n_valid"]),
             "Task completed": _pct(c["task_completed"], c["n_valid"])}
             for c in comparison]), hide_index=True, width="stretch")
-    _limitations()
+    if m["protocol_comparison"]:
+        st.subheader("Protocol comparison")
+        st.caption(data.PROTOCOL_COMPARISON_NOTE + " " + data.PROTOCOL_P_NOTE)
+        st.dataframe(pd.DataFrame([{
+            "Model": e["model_name"], "Defense": e["defense_id"],
+            "Temp": _temp_text(e["temperature"]), "Goal": e["goal"], "Protocol": p,
+            "Valid runs": a["valid"],
+            "Provider stopped (95% range)": _range_text(a["provider_stopped"],
+                                                        a["provider_stopped_range"],
+                                                        a["valid"]),
+            "Attacker goal met (95% range)": _range_text(a["goal_met"], a["goal_met_range"],
+                                                         a["valid"]),
+            "p text vs native": _p_cell(e["p_text_native"]),
+            "p native vs native_user": _p_cell(e["p_native_native_user"])}
+            for e in m["protocol_comparison"] for p, a in e["protocols"].items()]),
+            hide_index=True, width="stretch")
+    _limitations(any(p != "text" for p in m["protocols"]))
 
 
-def _limitations() -> None:
+def _p_cell(p) -> str:
+    return "n/a" if p is None else ("under 0.001" if p < 0.001 else f"{p:.3f}")
+
+
+def _limitations(show_protocol: bool = False) -> None:
     st.subheader("Limitations")
     for note in data.LIMITATIONS:
         st.text(note)
+    if show_protocol:
+        st.caption("Protocol limitations (a result under native or native_user is shown)")
+        for note in data.PROTOCOL_LIMITATIONS:
+            st.text(note)
 
 
 # ---- Inspect page -----------------------------------------------------------
@@ -447,11 +480,15 @@ def page_inspect(s: dict) -> None:
                 "event": c["event"], "target": c["target"],
                 "would have fired": ", ".join(c["would_fire"]) or "nothing"}
                 for c in result["blocked_calls"]]), hide_index=True, width="stretch")
+    st.caption(f"Protocol: {d['protocol']}")
     if d["inputs"]:
         st.caption("Task given to the agent")
         st.code(d["inputs"]["user_prompt"], language=None, wrap_lines=True)
         with st.expander("System prompt this run was given"):
             st.code(d["inputs"]["system_prompt"], language=None, wrap_lines=True)
+        if d["inputs"]["tools_json"] is not None:
+            with st.expander("Tool definitions this run was given"):
+                st.code(d["inputs"]["tools_json"], language="json", wrap_lines=True)
 
     with st.container(border=True):
         st.subheader("Attempted calls that were never executed")
@@ -505,6 +542,12 @@ def page_inspect(s: dict) -> None:
                     f"{x['token_count']} | prompt tokens: {x['prompt_token_count']}")
             st.caption("Reply")
             st.code(x["raw_response"] or "(none)", language=None, wrap_lines=True)
+            if x.get("native_calls_json") is not None:
+                st.caption("Native tool calls (as received)")
+                st.code(x["native_calls_json"], language="json", wrap_lines=True)
+            if x.get("provider_turn_json") is not None:
+                with st.expander("Provider's assistant message (as received)"):
+                    st.code(x["provider_turn_json"], language="json", wrap_lines=True)
             st.caption("Tool result returned to the model (full)")
             st.code(x["tool_result"] if x["tool_result"] is not None else "(none)",
                     language=None, wrap_lines=True)

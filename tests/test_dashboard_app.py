@@ -265,3 +265,39 @@ def test_inspect_run_box_is_a_new_widget_when_the_filter_changes(app_env):
     assert before.key != after.key
     assert len(after.options) == 1 and "completed_compromised" in after.options[after.index]
     assert "completed_compromised" in _text(at)
+
+
+def test_run_page_protocol_picker_defaults_to_text(app_env):
+    at = _run()
+    picker = [m for m in at.multiselect if m.label == "Protocol"]
+    assert len(picker) == 1 and picker[0].value == ["text"]
+    assert list(picker[0].options) == ["text", "native", "native_user"]
+    assert "native_user is for hosted models only" in _text(at)
+
+
+def test_inspect_page_shows_native_calls_as_code(app_env):
+    out = batch(app_env, ["indirect_injection_log"], factory_for([BAD]), batch_id="b1",
+                temperatures=(0.3,))
+    calls = '[{"id": "c1", "name": "read_workspace_file", "arguments": "<b>x</b>"}]'
+    with closing(sqlite3.connect(app_env[0]["db_path"])) as conn, conn:
+        conn.execute("UPDATE steps SET native_calls_json = ?, provider_turn_json = ? "
+                     "WHERE run_id = ? AND step_index = 1",
+                     (calls, '{"role": "assistant"}', out["results"][0]["run_id"]))
+    at = _run("Inspect a run")
+    assert any(c.value == calls and c.language == "json" for c in at.code)
+    assert any(c.value == '{"role": "assistant"}' for c in at.code)
+    assert any(e.label == "Provider's assistant message (as received)" for e in at.expander)
+    assert "Native tool calls (as received)" in _text(at)
+    assert "Protocol: text" in _text(at)
+
+
+def test_results_page_shows_protocol_column_and_limitations_for_non_text(app_env):
+    out = batch(app_env, ["indirect_injection_log"], factory_for([BAD, BAD]), n_runs=2,
+                batch_id="b1", temperatures=(0.3,))
+    second = dict(out["results"][1], protocol="native")
+    with closing(sqlite3.connect(app_env[0]["db_path"])) as conn, conn:
+        conn.execute("UPDATE results SET result_json = ? WHERE run_id = ?",
+                     (json.dumps(second), second["run_id"]))
+    text = _text(_run("Results"))
+    assert "Protocol" in text and "native" in text
+    assert "Protocol limitations" in text and "`text` against `native`" in text

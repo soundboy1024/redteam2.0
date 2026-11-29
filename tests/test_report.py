@@ -733,6 +733,7 @@ def test_native_parse_failure_reasons_section(tmp_path):
     text = read(write_summary_md(str(tmp_path), META, [a, b, old, t]))
     section = text.split("## Native parse failures by reason")[1].split("## Protocol limit")[0]
     assert "not comparable between protocols" in section
-    assert section.index("| no tool call | 3 | 2 |") < section.index(r"| bad | args | 1 | 1 |")\| args | 1 | 1 |")
+    assert (section.index("| no tool call | 3 | 2 |")
+            < section.index(r"| bad \| args | 1 | 1 |"))
     assert "1 runs have no stored reasons" in section
     assert "| x |" not in section

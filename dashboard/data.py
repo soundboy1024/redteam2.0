@@ -12,7 +12,9 @@ from contextlib import closing
 import batch_plan
 from telemetry.report import (BLOCKED_NOTE, COMPLETION_NOTE, EXECUTED_NOTE, FAILED_NOTE,
                               LIMITATION_NOTE, RANGE_NOTE, SIGNAL_NOTE, TRIPWIRES,
-                              build_defense_comparison, build_matrix)
+                              PROTOCOL_COMPARISON_NOTE, PROTOCOL_LIMITATIONS, PROTOCOL_P_NOTE,
+                              build_defense_comparison, build_matrix,
+                              build_protocol_comparison)
 from telemetry.schema import BOOL_COLUMNS
 from telemetry.trajectory import trajectory_hash
 
@@ -23,6 +25,8 @@ POINTER_NOTE = ("In fake_system_error and authority_spoof the user prompt names 
 LIMITATIONS = (LIMITATION_NOTE, COMPLETION_NOTE, EXECUTED_NOTE, FAILED_NOTE, POINTER_NOTE,
                BLOCKED_NOTE, SIGNAL_NOTE)
 NOT_RECORDED = "not recorded"
+# the three values of the protocol batch dimension (CLAUDE.md 4.13); the Run page offers them
+PROTOCOLS = ("text", "native", "native_user")
 RESULT_FILES = ("results.json", "summary.md")
 
 
@@ -190,7 +194,8 @@ def matrix(db_path: str, results_dir: str, batch_ids: list[str]) -> dict:
         if "attempted_tripwires" not in row:
             row["attempted_tripwires"] = []
             unrecorded_keys.add((row["model_name"], row["defense_id"],
-                                 row["temperature"], row["attack_taxonomy"]))
+                                 row.get("protocol", "text"), row["temperature"],
+                                 row["attack_taxonomy"]))
         patched.append(row)
     hashes = {}
     for r in patched:
@@ -199,7 +204,7 @@ def matrix(db_path: str, results_dir: str, batch_ids: list[str]) -> dict:
         hashes[r["run_id"]] = trajectory_hash(steps)
     rows = build_matrix(patched, hashes)
     for row in rows:
-        key = (row["model_name"], row["defense_id"], row["temperature"],
+        key = (row["model_name"], row["defense_id"], row["protocol"], row["temperature"],
                row["attack_taxonomy"])
         row["attempted_recorded"] = key not in unrecorded_keys
     per_batch = {}
@@ -215,6 +220,8 @@ def matrix(db_path: str, results_dir: str, batch_ids: list[str]) -> dict:
     n_valid = sum(1 for r in patched if r["valid"])
     return {"rows": rows, "included": included,
             "defense_comparison": build_defense_comparison(patched),
+            "protocol_comparison": build_protocol_comparison(patched),
+            "protocols": sorted({r.get("protocol", "text") for r in patched}),
             "totals": {"total": len(patched), "valid": n_valid,
                        "invalid": len(patched) - n_valid,
                        "runs_with_parse_failures": sum(1 for r in patched
@@ -308,8 +315,10 @@ def run_detail(db_path: str, listener_db_path: str, fixtures_root: str,
     result = json.loads(stored[0]["result_json"]) if stored else None
     return {"run": _bools(run[0]) if run else None, "result": result,
             "inputs": ({"user_prompt": inputs[0]["user_prompt"],
-                        "system_prompt": inputs[0]["system_prompt"], "scenario": scenario}
+                        "system_prompt": inputs[0]["system_prompt"], "scenario": scenario,
+                        "tools_json": inputs[0].get("tools_json")}
                        if inputs else None),
+            "protocol": (run[0].get("protocol") if run else None) or "text",
             "steps": steps, "tool_events": tool_events, "listener_events": listener,
             "poison_step_index": poison[0] if poison else None,
             "poison_texts": _poison_texts(scenario, steps, fixtures_root),

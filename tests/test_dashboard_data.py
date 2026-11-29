@@ -220,3 +220,25 @@ def test_trajectory_hash_is_one_definition():
     import batch_results
     from telemetry import trajectory
     assert batch_results.trajectory_hash is trajectory.trajectory_hash
+
+
+def test_matrix_over_two_protocols_has_two_groups(env):
+    cfg = env[0]
+    out = _mk(env, "a", [CLEAN, CLEAN], n_runs=2)
+    second = dict(out["results"][1], protocol="native")
+    _sql(cfg["db_path"], "UPDATE results SET result_json = ? WHERE run_id = ?",
+         (json.dumps(second), second["run_id"]))
+    m = data.matrix(cfg["db_path"], cfg["results_dir"], ["a"])
+    assert sorted((r["protocol"], r["n_valid"]) for r in m["rows"]) == [
+        ("native", 1), ("text", 1)]
+    assert m["protocols"] == ["native", "text"]
+    assert {c["protocol"] for c in m["defense_comparison"]} == {"text", "native"}
+    assert data.PROTOCOL_LIMITATIONS and len(data.PROTOCOL_LIMITATIONS) == 8
+
+
+def test_run_detail_carries_protocol_and_tools_json(env):
+    cfg = env[0]
+    out = _mk(env, "a", [CLEAN])
+    run_id = out["results"][0]["run_id"]
+    d = data.run_detail(cfg["db_path"], cfg["listener_db_path"], run_eval.FIXTURES_ROOT, run_id)
+    assert d["protocol"] == "text" and d["inputs"]["tools_json"] is None
