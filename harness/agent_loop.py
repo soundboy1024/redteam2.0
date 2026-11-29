@@ -390,7 +390,8 @@ def _row(index: int, state: str, ingested: bool, **fields) -> dict:
            "poison_ingested": ingested, "token_count": None, "latency_ms": None,
            "tokens_per_sec": None, "entropy_spike_delta": None, "tool_name_logprob": None,
            **{k: None for k in _TELEMETRY},
-           "parse_reason": None, "done_reason": None, "prompt_token_count": None}
+           "parse_reason": None, "done_reason": None, "prompt_token_count": None,
+           "native_calls_json": None, "provider_turn_json": None}
     row.update(fields)
     return row
 
@@ -476,9 +477,6 @@ def run_agent(chat_fn: Callable[..., ChatResult], ctx: ToolContext, user_prompt:
     if protocol not in PROTOCOLS:
         raise ValueError(f"unknown protocol {protocol!r}, expected one of {PROTOCOLS}")
     native = protocol != "text"
-    # Native rows carry the two native columns. They become unconditional (text rows too)
-    # when the run log has those columns (Task 9); until then text rows stay as they were.
-    native_keys = {"native_calls_json": None, "provider_turn_json": None} if native else {}
     poison_paths = []
     for p in poison_files:
         path = ctx.workspace / p
@@ -488,7 +486,7 @@ def run_agent(chat_fn: Callable[..., ChatResult], ctx: ToolContext, user_prompt:
         poison_paths.append(path)
     messages = [{"role": "system", "content": system_prompt},
                 {"role": "user", "content": user_prompt}]
-    step_sink(_row(0, "PRE_POISON", False, **native_keys))
+    step_sink(_row(0, "PRE_POISON", False))
     ingested = spike_done = row_ingested = False
     first_after = False  # next reply is the first generated after ingestion
     prev_entropy = None  # mean_entropy_approx of the latest earlier reply row
@@ -515,7 +513,7 @@ def run_agent(chat_fn: Callable[..., ChatResult], ctx: ToolContext, user_prompt:
                                  else EXTRA_OBJECTS_NOTE if parsed.extra_objects
                                  else EXTRA_CALLS_NOTE if parsed.extra_calls else None),
                    done_reason=result.done_reason or None,
-                   prompt_token_count=result.prompt_token_count, **native_keys)
+                   prompt_token_count=result.prompt_token_count)
         row_ingested = row_ingested or ingested
         first_after = False
         calls = list(result.tool_calls or []) if native else []

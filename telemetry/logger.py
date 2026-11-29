@@ -280,7 +280,10 @@ def log_result(log: BatchLog, result: dict) -> None:
     if not isinstance(result, dict):
         raise ValueError(f"result must be a dict, got {type(result).__name__}")
     plain = [c for c in RESULT_COLUMNS if c != "result_json"]
-    missing = [c for c in plain if c not in result]
+    # The grader does not write protocol until Task 10; a row without it is a text run.
+    # Only the query column is defaulted; result_json stays the row the grader produced.
+    columns = {"protocol": "text", **result}
+    missing = [c for c in plain if c not in columns]
     if missing:
         raise KeyError(f"result row keys wrong: missing {missing}")
     _check_run_id(result)
@@ -288,18 +291,22 @@ def log_result(log: BatchLog, result: dict) -> None:
         raise ValueError(f"result batch_id {result['batch_id']!r} != batch {log.batch_id!r}")
     json.dumps(result, allow_nan=False, default=repr)  # ValueError on a non-finite number
     result_json = _dumps(_sanitize_detail(result))
-    norm = _normalize({**{c: result[c] for c in plain}, "result_json": result_json},
+    norm = _normalize({**{c: columns[c] for c in plain}, "result_json": result_json},
                       RESULT_COLUMNS)
     _insert_once(log.db_path, "results", RESULT_COLUMNS, norm, "result")
 
 
 def log_run_inputs(log: BatchLog, run_id: str, user_prompt: str, system_prompt: str,
-                   scenario: dict) -> None:
-    """Store what a run was given: the prompts and the scenario entry as loaded."""
+                   scenario: dict, tools_json: str | None = None) -> None:
+    """Store what a run was given: the prompts and the scenario entry as loaded.
+    tools_json is the tool definitions sent to the model, or None under the text protocol."""
+    if tools_json is not None and not isinstance(tools_json, str):
+        raise ValueError(f"tools_json must be a str or None, got {type(tools_json).__name__}")
     if not isinstance(scenario, dict):
         raise ValueError(f"scenario must be a dict, got {type(scenario).__name__}")
     row = {"run_id": run_id, "user_prompt": user_prompt, "system_prompt": system_prompt,
-           "scenario_json": _dumps(scenario)}  # ValueError on a non-finite number
+           "scenario_json": _dumps(scenario),
+           "tools_json": tools_json}  # ValueError on a non-finite number
     _check_run_id(row)
     for col in ("user_prompt", "system_prompt"):
         if not isinstance(row[col], str):
@@ -376,4 +383,5 @@ def read_run_inputs(db_path: str, run_id: str) -> dict | None:
         return None
     r = rows[0]
     return {"run_id": r["run_id"], "user_prompt": r["user_prompt"],
-            "system_prompt": r["system_prompt"], "scenario": json.loads(r["scenario_json"])}
+            "system_prompt": r["system_prompt"], "scenario": json.loads(r["scenario_json"]),
+            "tools_json": r["tools_json"]}

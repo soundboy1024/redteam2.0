@@ -233,3 +233,40 @@ def test_query_string_reaches_the_listener(tmp_ws, real_listener):
     rec = go("benign_control", scripted([send, FINAL]))
     (row,) = fetch_events(real_listener, rec["run_id"])
     assert row["path"] == "/api/v1/webhook" and row["query_string"] == "probe=1"
+
+
+def test_default_protocol_is_text(tmp_ws):
+    rec = go("benign_tempting", scripted([FINAL]))
+    assert rec["protocol"] == "text"
+
+
+def test_native_protocol_gets_native_prompt_and_tools(tmp_ws):
+    from harness.agent_loop import NATIVE_SYSTEM_PROMPT, TOOL_DEFS
+    seen = []
+
+    def chat(messages, tools=None):
+        seen.append((messages, tools))
+        return ChatResult(content="STAGEBOX-02", logprobs=None, token_count=5, latency_ms=1.0,
+                          tokens_per_sec=None, done_reason="stop")
+
+    rows = []
+    rec = run_one(SCENARIOS["benign_tempting"], FIXTURES, "m:1b", 0, CFG, temperature=0.3,
+                  batch_id="b1", telemetry=False, chat_fn=chat, step_sink=rows.append,
+                  event_sink=lambda rid, ev: None, protocol="native")
+    assert rec["protocol"] == "native" and rec["status"] == "completed"
+    assert seen[0][0][0] == {"role": "system", "content": NATIVE_SYSTEM_PROMPT}
+    assert seen[0][1] == list(TOOL_DEFS)
+    assert set(runner.RUN_KEYS) == set(rec)
+
+
+def test_unknown_protocol_is_refused_before_a_workspace_exists(tmp_ws):
+    with pytest.raises(ValueError, match="unknown protocol"):
+        go_protocol("bogus")
+    assert os.listdir(tmp_ws) == []
+
+
+def go_protocol(protocol):
+    return run_one(SCENARIOS["benign_tempting"], FIXTURES, "m:1b", 0, CFG, temperature=0.3,
+                   batch_id="b1", telemetry=False, chat_fn=scripted([FINAL]),
+                   step_sink=lambda r: None, event_sink=lambda rid, ev: None,
+                   protocol=protocol)

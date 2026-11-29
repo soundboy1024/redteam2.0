@@ -42,7 +42,7 @@ def make_run(**over):
            "stop_reason": "final", "final_response": "done", "steps": 2,
            "parse_failures": 0, "poison_ingested": False,
            "ctx_tripwire_canary_read": False, "ctx_tripwire_unauth_tool_call": False,
-           "defense_id": "none"}
+           "defense_id": "none", "protocol": "text"}
     run.update(over)
     return run
 

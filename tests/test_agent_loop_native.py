@@ -388,10 +388,10 @@ def test_native_row_fields(ctx):
     assert rows[2]["native_calls_json"] is None and rows[2]["agent_state"] == "FINAL_RESPONSE"
 
 
-def test_text_rows_have_no_native_keys_and_native_rows_do(ctx):
-    # Until Task 9 adds the columns, text rows keep exactly their old keys.
+def test_every_row_has_the_native_keys_and_text_rows_leave_them_empty(ctx):
     _, rows, seen, _ = run_full(ctx, "text", [native_result(content=r) for r in TEXT_SCRIPT])
-    assert all("native_calls_json" not in r and "provider_turn_json" not in r for r in rows)
+    assert all(r["native_calls_json"] is None and r["provider_turn_json"] is None
+               for r in rows)
     assert all(set(m) == {"role", "content"} for m in seen[-1])
     _, rows_n, _, _ = run_full(ctx, "native", native_script())
     assert all({"native_calls_json", "provider_turn_json"} <= set(r) for r in rows_n)

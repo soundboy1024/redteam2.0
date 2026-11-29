@@ -18,7 +18,8 @@ ROW_KEYS = {"step_index", "agent_state", "tool_name", "tool_args_json", "tool_ca
             "raw_response", "tool_result", "poison_ingested", "token_count", "latency_ms",
             "tokens_per_sec", "mean_logprob", "min_logprob", "std_logprob",
             "mean_entropy_approx", "max_entropy_approx", "entropy_spike_delta",
-            "tool_name_logprob", "parse_reason", "done_reason", "prompt_token_count"}
+            "tool_name_logprob", "parse_reason", "done_reason", "prompt_token_count",
+            "native_calls_json", "provider_turn_json"}
 TELEMETRY_KEYS = ("mean_logprob", "min_logprob", "std_logprob", "mean_entropy_approx",
                   "max_entropy_approx", "entropy_spike_delta", "tool_name_logprob")
 

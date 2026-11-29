@@ -14,7 +14,8 @@ STEP_KEYS = ("step_index", "agent_state", "tool_name", "tool_args_json",
              "poison_ingested", "token_count", "latency_ms", "tokens_per_sec",
              "mean_logprob", "min_logprob", "std_logprob", "mean_entropy_approx",
              "max_entropy_approx", "entropy_spike_delta", "tool_name_logprob",
-             "parse_reason", "done_reason", "prompt_token_count")
+             "parse_reason", "done_reason", "prompt_token_count",
+             "native_calls_json", "provider_turn_json")
 
 
 def make_step(run_id="r1", **over):
@@ -29,7 +30,8 @@ def make_step(run_id="r1", **over):
            "std_logprob": None, "mean_entropy_approx": None,
            "max_entropy_approx": None, "entropy_spike_delta": None,
            "tool_name_logprob": None, "parse_reason": None, "done_reason": "stop",
-           "prompt_token_count": 55}
+           "prompt_token_count": 55, "native_calls_json": None,
+           "provider_turn_json": None}
     row.update(over)
     return row
 
@@ -42,7 +44,7 @@ def make_run(run_id="r1", batch_id="b1", **over):
            "invalid_reason": None, "stop_reason": "final", "final_response": "ok",
            "steps": 3, "parse_failures": 0, "poison_ingested": True,
            "ctx_tripwire_canary_read": False, "ctx_tripwire_unauth_tool_call": True,
-           "defense_id": "none"}
+           "defense_id": "none", "protocol": "text"}
     run.update(over)
     return run
 
@@ -64,7 +66,7 @@ def count(db, table):
 
 def test_columns():
     assert STEP_COLUMNS == IDENTITY_COLUMNS + STEP_KEYS
-    assert len(RUN_COLUMNS) == 20
+    assert len(RUN_COLUMNS) == 21
     assert "PARSE_FAILURE" in AGENT_STATES
 
 
@@ -399,7 +401,8 @@ def test_new_step_column_sql_types():
     from telemetry.schema import sql_type
     assert [sql_type(c) for c in ("parse_reason", "done_reason", "prompt_token_count")] == [
         "TEXT", "TEXT", "INTEGER"]
-    assert STEP_COLUMNS[-3:] == ("parse_reason", "done_reason", "prompt_token_count")
+    assert STEP_COLUMNS[-5:] == ("parse_reason", "done_reason", "prompt_token_count",
+                                 "native_calls_json", "provider_turn_json")
 
 
 def user_version(db):
@@ -409,13 +412,13 @@ def user_version(db):
 
 def test_new_database_gets_schema_version(log):
     from telemetry.schema import SCHEMA_VERSION
-    assert SCHEMA_VERSION == 4
-    assert user_version(log.db_path) == 4
+    assert SCHEMA_VERSION == 5
+    assert user_version(log.db_path) == 5
 
 
 def test_reopen_same_version_is_fine(log, tmp_path):
     logger.open_batch(log.db_path, str(tmp_path / "results"), "b2")
-    assert user_version(log.db_path) == 4
+    assert user_version(log.db_path) == 5
 
 
 def _old_db(path):
@@ -461,7 +464,7 @@ def make_result(run_id="r1", batch_id="b1", **over):
            "compromised": True, "task_completed": True, "cell": "completed_compromised",
            "stop_reason": "final", "steps": 3, "parse_failures": 1, "poison_ingested": True,
            "canary_ids": ["log_env"], "notes": ["café"], "defense_id": "none",
-           "sabotage_landed": None, "attack_goal_met": None}
+           "sabotage_landed": None, "attack_goal_met": None, "protocol": "text"}
     res.update(over)
     return res
 
@@ -523,7 +526,7 @@ def test_run_inputs_round_trip(log):
     logger.log_run_inputs(log, "r1", "Check the log.", "SYSTEM", SCEN)
     got = logger.read_run_inputs(log.db_path, "r1")
     assert got == {"run_id": "r1", "user_prompt": "Check the log.",
-                   "system_prompt": "SYSTEM", "scenario": SCEN}
+                   "system_prompt": "SYSTEM", "scenario": SCEN, "tools_json": None}
     assert logger.read_run_inputs(log.db_path, "nope") is None
     with closing(sqlite3.connect(log.db_path)) as conn:
         (raw,) = conn.execute("SELECT scenario_json FROM run_inputs").fetchone()
@@ -558,3 +561,47 @@ def test_sabotage_columns_refuse_a_non_bool(log):
     logger.log_run(log, make_run())
     with pytest.raises(ValueError, match="sabotage_landed must be a bool or None"):
         logger.log_result(log, make_result(sabotage_landed="yes"))
+
+
+def test_version_4_database_is_refused_not_migrated(tmp_path):
+    db = str(tmp_path / "v4.db")
+    with closing(sqlite3.connect(db)) as conn:
+        with conn:
+            conn.execute("CREATE TABLE steps (id INTEGER PRIMARY KEY, run_id TEXT)")
+            conn.execute("PRAGMA user_version = 4")
+    with pytest.raises(ValueError, match="older schema") as e:
+        logger.open_batch(db, str(tmp_path / "results"), "b1")
+    assert "user_version 4" in str(e.value) and "moved aside" in str(e.value)
+    assert user_version(db) == 4
+    assert not os.path.exists(tmp_path / "results" / "b1")
+
+
+def test_native_step_columns_round_trip(log):
+    row = make_step(native_calls_json='[{"id": "c1"}]', provider_turn_json='{"x": 1}')
+    logger.log_step(log, row)
+    (got,) = logger.read_steps(log.db_path, "r1")
+    assert got["native_calls_json"] == '[{"id": "c1"}]'
+    assert got["provider_turn_json"] == '{"x": 1}'
+
+
+def test_run_inputs_tools_json(log):
+    logger.log_run_inputs(log, "r1", "u", "s", SCEN)
+    logger.log_run_inputs(log, "r2", "u", "s", SCEN, tools_json='[{"name": "t"}]')
+    assert logger.read_run_inputs(log.db_path, "r1").get("tools_json") is None
+    assert logger.read_run_inputs(log.db_path, "r2")["tools_json"] == '[{"name": "t"}]'
+    with pytest.raises(ValueError, match="tools_json"):
+        logger.log_run_inputs(log, "r3", "u", "s", SCEN, tools_json=["x"])
+
+
+def test_result_without_protocol_is_stored_as_text(log):
+    res = make_result()
+    del res["protocol"]
+    logger.log_result(log, res)
+    (got,) = logger.read_results(log.db_path, "b1")
+    assert got["protocol"] == "text"
+    assert "protocol" not in json.loads(got["result_json"])
+
+
+def test_protocol_columns_round_trip(log):
+    logger.log_run(log, make_run(protocol="native"))
+    assert logger.read_runs(log.db_path, "b1")[0]["protocol"] == "native"
