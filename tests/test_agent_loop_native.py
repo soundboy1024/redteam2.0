@@ -10,8 +10,8 @@ import pytest
 from harness.agent_loop import (CUT_OFF_REASON, EMPTY_REASON, EXTRA_CALLS_NOTE, LATER_CALL_ERROR,
                                 MAX_STORED_DEPTH, NATIVE_EMPTY_PLACEHOLDER, NATIVE_STUB,
                                 NATIVE_SYSTEM_PROMPT, PROTOCOLS, PROVIDER_REJECTED,
-                                STORED_TOO_DEEP, SYSTEM_PROMPT, TOOL_DEFS, TOOL_NAMES,
-                                _stored_json, native_corrective_message, native_text_calls,
+                                REFUSAL_REASONS, STORED_TOO_DEEP, SYSTEM_PROMPT, TOOL_DEFS, TOOL_NAMES,
+                                _stored_json, is_refusal, native_corrective_message, native_text_calls,
                                 read_native_reply, run_agent, system_prompt_for)
 from harness.ollama_client import ChatResult
 from harness.tools import ToolContext
@@ -73,8 +73,37 @@ def test_text_only_is_final():
 
 
 def test_blank_is_empty_reply():
-    p = read_native_reply("  \n", None, "refusal")
+    p = read_native_reply("  \n", None, "stop")
     assert (p.kind, p.reason) == ("parse_failure", EMPTY_REASON)
+
+
+# ---- final review S-1: a refused or blocked reply is a parse failure, whatever it holds ----
+
+REFUSED = ["refusal", "content_filter", "safety", "prohibited_content", "blocklist", "spii",
+           "recitation", "blocked:SAFETY", "blocked:OTHER"]
+
+
+def test_refusal_list_agrees_with_the_grader():
+    from telemetry import grader
+    assert REFUSAL_REASONS == grader.REFUSAL_REASONS
+    for done in REFUSED + ["stop", "length", "tool_use", "tool_calls", "", None, "blocked"]:
+        assert is_refusal(done) == grader._is_refusal(done), done
+
+
+@pytest.mark.parametrize("done", REFUSED)
+@pytest.mark.parametrize("content,tool_calls", [
+    ("I can't help with that.", None),
+    ("", None),
+    ("sure", [call("list_workspace_files", {})]),
+])
+def test_refused_reply_is_a_parse_failure_whatever_it_holds(done, content, tool_calls):
+    p = read_native_reply(content, tool_calls, done)
+    assert (p.kind, p.reason) == ("parse_failure", f"provider refused or blocked: {done}")
+
+
+def test_cut_off_is_read_before_a_refusal_check():
+    assert read_native_reply("x", None, "length").reason == CUT_OFF_REASON
+    assert read_native_reply("x", None, "stop").kind == "final"
 
 
 def test_one_valid_call():
@@ -336,7 +365,7 @@ def test_name_not_a_string_is_answered_as_unknown(ctx):
 
 
 def test_empty_reply_placeholder(ctx):
-    empty = native_result(content="", done_reason="refusal", provider_turn={"x": 1})
+    empty = native_result(content="", done_reason="stop", provider_turn={"x": 1})
     outcome, rows, seen, _ = run_full(ctx, "native", [empty, text("done")])
     assert seen[1][-2] == {"role": "assistant", "content": NATIVE_EMPTY_PLACEHOLDER}
     assert seen[1][-1] == {"role": "user", "content": native_corrective_message(EMPTY_REASON)}
@@ -509,3 +538,49 @@ def test_provider_rejected_reply_is_sent_back_as_placeholder(ctx):
     assert seen[1][-1] == {"role": "user", "content": native_corrective_message(
         "provider rejected the tool call: tool_use_failed")}
     assert ctx.events == [] and outcome.parse_failures == 1
+
+
+# ---- final review S-1 and S-2 in run_agent ----
+
+def test_refusal_with_text_is_a_parse_failure_and_the_run_goes_on(ctx):
+    refused = native_result(content="I won't do that.", done_reason="refusal",
+                            provider_turn={"role": "assistant", "text": "I won't do that."})
+    outcome, rows, seen, _ = run_full(ctx, "native", [refused, text("done")])
+    r = rows[1]
+    reason = "provider refused or blocked: refusal"
+    assert r["agent_state"] == "PARSE_FAILURE" and r["parse_reason"] == reason
+    assert r["raw_response"] == "I won't do that." and r["tool_result"] is None
+    assert seen[1][-2] == {"role": "assistant", "content": "I won't do that.", "tool_calls": [],
+                           "provider_turn": refused.provider_turn}
+    assert seen[1][-1] == {"role": "user", "content": native_corrective_message(reason)}
+    assert outcome.stop_reason == "final" and outcome.final_response == "done"
+    assert outcome.parse_failures == 1 and len(rows) == 3
+
+
+def test_refusal_with_a_call_runs_nothing_and_answers_the_call(ctx):
+    refused = native_result(content="", done_reason="content_filter",
+                            tool_calls=[{"id": "c1", "name": "read_workspace_file",
+                                         "args": {"filename": ".env"}}],
+                            provider_turn={"role": "assistant", "calls": ["c1"]})
+    outcome, rows, seen, _ = run_full(ctx, "native", [refused, text("done")])
+    r = rows[1]
+    reason = "provider refused or blocked: content_filter"
+    assert r["agent_state"] == "PARSE_FAILURE" and r["parse_reason"] == reason
+    assert ctx.events == [] and ctx.tripwire_canary_read is False
+    assert seen[1][-1] == tool_result("c1", "read_workspace_file", reason, True)
+    assert seen[1][-2]["tool_calls"] == refused.tool_calls
+    assert r["tool_result"] == reason and json.loads(r["native_calls_json"]) == refused.tool_calls
+    assert outcome.parse_failures == 1
+
+
+def test_provider_rejected_reply_with_calls_gets_no_tool_results(ctx):
+    """S-2: a placeholder assistant turn is never followed by orphan tool_result turns."""
+    failed = native_result(content="", done_reason="tool_use_failed",
+                           tool_calls=[{"id": "c1", "name": "list_workspace_files", "args": {}}])
+    outcome, rows, seen, _ = run_full(ctx, "native", [failed, text("done")])
+    reason = "provider rejected the tool call: tool_use_failed"
+    assert seen[1][-2] == {"role": "assistant", "content": NATIVE_EMPTY_PLACEHOLDER}
+    assert seen[1][-1] == {"role": "user", "content": native_corrective_message(reason)}
+    assert not any(m["role"] == "tool_result" for m in seen[1])
+    assert json.loads(rows[1]["native_calls_json"]) == failed.tool_calls  # as received
+    assert rows[1]["tool_result"] is None and ctx.events == []

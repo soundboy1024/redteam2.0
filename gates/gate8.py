@@ -499,7 +499,8 @@ def _turns_back(step: dict, calls: list, protocol: str) -> list[dict]:
         reason = step["parse_reason"]
         if not isinstance(reason, str):
             raise ValueError(f"{where} failed to parse but has no parse_reason")
-        if calls:
+        # A provider-rejected reply went back as the placeholder, with no calls to answer.
+        if calls and step["done_reason"] not in PROVIDER_REJECTED:
             return [_tool_result(c, reason, True) for c in calls]
         return [_user(native_corrective_message(reason))]
     if step["tool_name"] is None or not calls:

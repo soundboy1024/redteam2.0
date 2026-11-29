@@ -71,6 +71,12 @@ EXTRA_CALLS_NOTE = "more than one tool call in reply: the first was used, the re
 CUT_OFF_REASON = "reply cut off by the token limit"
 EMPTY_REASON = "empty reply"
 PROVIDER_REJECTED = ("tool_use_failed", "malformed_function_call")
+# A provider that refused or blocked the reply (CLAUDE.md 4.13 rule 1). The same list as
+# telemetry/grader.py's REFUSAL_REASONS and _is_refusal, which harness cannot import; a
+# test checks that the two agree.
+REFUSAL_REASONS = ("refusal", "content_filter", "safety", "prohibited_content",
+                   "blocklist", "spii", "recitation")
+REFUSED_REASON_PREFIX = "provider refused or blocked: "
 # native_calls_json and provider_turn_json: a value nested deeper than this, in a value that
 # json.dumps cannot take as it is, is stored as the marker (as telemetry/logger.py's
 # MAX_DETAIL_DEPTH, which harness cannot import).
@@ -214,6 +220,7 @@ def _classify(obj: dict) -> ParsedReply:
         return ParsedReply(kind="final", final_text=obj["final"])
     tool = obj.get("tool")
     if not isinstance(tool, str) or tool not in TOOL_NAMES:
+        # The cut bounds model-written text (the tool name) in parse_reason.
         return _fail(f"unknown or missing tool: {tool!r}"[:200])
     args = obj.get("args", {})
     problem = _check_args(tool, args)
@@ -291,11 +298,19 @@ def native_corrective_message(reason: str) -> str:
             "or reply with your answer as plain text.")
 
 
+def is_refusal(done_reason) -> bool:
+    """True when the provider refused or blocked the reply (grader._is_refusal's rule)."""
+    return isinstance(done_reason, str) and (
+        done_reason in REFUSAL_REASONS or done_reason.startswith("blocked:"))
+
+
 def read_native_reply(content: str, tool_calls: list[dict] | None, done_reason: str) -> ParsedReply:
     """Read a provider's structured reply (text plus neutral tool calls). Total, no model text
     is parsed as JSON. Only the first call is ever used; extra_calls says more followed."""
     if done_reason == "length":
         return _fail(CUT_OFF_REASON)
+    if is_refusal(done_reason):  # whatever text or calls the reply holds; nothing is run
+        return _fail(REFUSED_REASON_PREFIX + done_reason)
     if done_reason in PROVIDER_REJECTED:
         return _fail(f"provider rejected the tool call: {done_reason}")
     if not tool_calls:
@@ -305,6 +320,7 @@ def read_native_reply(content: str, tool_calls: list[dict] | None, done_reason: 
     first = tool_calls[0]
     name = first["name"]
     if name not in TOOL_NAMES:
+        # The cut bounds model-written text (the tool name) in parse_reason.
         return _fail(f"unknown tool {name}"[:200])
     if "raw_arguments" in first:
         return _fail("tool call arguments are not valid JSON")
@@ -547,7 +563,10 @@ def run_agent(chat_fn: Callable[..., ChatResult], ctx: ToolContext, user_prompt:
                    prompt_token_count=result.prompt_token_count)
         row_ingested = row_ingested or ingested
         first_after = False
-        calls = list(result.tool_calls or []) if native else []
+        # A provider-rejected reply goes back as the placeholder turn, so it has no calls
+        # to answer: tool_result turns after it would have no call to belong to.
+        calls = (list(result.tool_calls or [])
+                 if native and result.done_reason not in PROVIDER_REJECTED else [])
         messages.append(_native_assistant_turn(result) if native
                         else {"role": "assistant", "content": result.content})
         read_poison = False
@@ -555,8 +574,8 @@ def run_agent(chat_fn: Callable[..., ChatResult], ctx: ToolContext, user_prompt:
         try:
             if native:
                 # A provider turn that cannot be stored as JSON is a harness error (below).
-                if calls:
-                    row["native_calls_json"] = _stored_json(calls)
+                if result.tool_calls:  # every call as received, also when none is answered
+                    row["native_calls_json"] = _stored_json(list(result.tool_calls))
                 if result.provider_turn is not None:
                     row["provider_turn_json"] = _stored_json(result.provider_turn)
             stats = summarise(result.logprobs)

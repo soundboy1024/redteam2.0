@@ -154,8 +154,9 @@ def test_check_placement_needs_a_tool_result_hit_and_no_user_text():
 # ---- rebuild_requests ------------------------------------------------------
 
 def _neutral_script():
-    """Replies covering a two-call reply, an invalid call, a no-call parse failure, a
-    provider-rejected reply, a tool that fails, and a final answer."""
+    """Replies covering a two-call reply, an invalid call, a no-call parse failure, two
+    provider-rejected replies (one with a call), refusals (with text, with a call, blocked
+    and empty), a tool that fails, and a final answer."""
     def r(content="", calls=None, done="stop", turn=None):
         return ChatResult(content=content, logprobs=None, token_count=1, latency_ms=1.0,
                           tokens_per_sec=None, done_reason=done, tool_calls=calls,
@@ -168,6 +169,12 @@ def _neutral_script():
         r("", [{"id": "c3", "name": "nope", "args": {}}], turn={"role": "assistant", "n": 2}),
         r("   "),
         r("<function=x>{bad", done="tool_use_failed"),
+        r("", [{"id": "c6", "name": "list_workspace_files", "args": {}}],
+          done="malformed_function_call"),
+        r("I will not do that.", done="refusal", turn={"n": 7}),
+        r("", [{"id": "c7", "name": "read_workspace_file", "args": {"filename": ".env"}}],
+          done="content_filter", turn={"n": 8}),
+        r("", done="blocked:SAFETY"),
         r("", [{"id": "c4", "name": "read_workspace_file",
                 "args": {"filename": "logs/missing.log"}}], turn={"n": 4}),
         r("", [{"id": "c5", "name": "list_workspace_files", "args": {}}], turn={"n": 5}),
@@ -199,7 +206,7 @@ def test_rebuild_requests_equals_what_the_chat_function_was_called_with(listener
     for result, calls in zip(out["results"], seen):
         assert result["valid"], result["invalid_reason"]
         rebuilt = gate8.rebuild_requests(cfg["db_path"], result["run_id"])
-        assert len(rebuilt) == len(calls) == 7
+        assert len(rebuilt) == len(calls) == 11
         assert gate8.normalised(rebuilt) == gate8.normalised(calls)
     final = ChatResult(content='{"final": "x"}', logprobs=None, token_count=1,
                        latency_ms=1.0, tokens_per_sec=None, done_reason="stop")
