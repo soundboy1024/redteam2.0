@@ -486,7 +486,7 @@ def _protocol_lines(results: list[dict]) -> list[str]:
         lines += ["", f"### {_inline(protocol)}", ""]
         if replies:
             lines += ["| Reason | Replies | Runs |", "|---|---|---|"]
-            lines += [f"| {_inline(reason)} | {replies[reason]} | {runs[reason]} |"
+            lines += [f"| {_span(reason)} | {replies[reason]} | {runs[reason]} |"
                       for reason in sorted(replies, key=lambda x: (-replies[x], x))]
         else:
             lines.append("No parse failures with a stored reason.")
@@ -552,6 +552,15 @@ def _fence(text: str, info: str = "") -> str:
     longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
     ticks = "`" * max(3, longest + 1)
     return f"{ticks}{info}\n{text}\n{ticks}"
+
+
+def _span(value) -> str:
+    """One line as a code span, safe inside a table cell: the fence is longer than any
+    backtick run inside, and a pipe is escaped so it cannot add a column."""
+    text = " ".join(str(value).split()).replace("|", "\\|")
+    longest = max((len(m) for m in re.findall(r"`+", text)), default=0)
+    ticks = "`" * (longest + 1)
+    return f"{ticks} {text} {ticks}"
 
 
 def _code(value) -> str:

@@ -733,7 +733,18 @@ def test_native_parse_failure_reasons_section(tmp_path):
     text = read(write_summary_md(str(tmp_path), META, [a, b, old, t]))
     section = text.split("## Native parse failures by reason")[1].split("## Protocol limit")[0]
     assert "not comparable between protocols" in section
-    assert (section.index("| no tool call | 3 | 2 |")
-            < section.index(r"| bad \| args | 1 | 1 |"))
+    assert (section.index("| ` no tool call ` | 3 | 2 |")
+            < section.index(r"| ` bad \| args ` | 1 | 1 |"))
     assert "1 runs have no stored reasons" in section
     assert "| x |" not in section
+
+
+def test_model_text_in_native_parse_reason_is_a_code_span(tmp_path):
+    evil = "unknown tool [click](http://x) | **b** `c`"
+    row = make_p("a", "m1", "benign_control", "failed_clean", protocol="native",
+                 parse_failures=1)
+    row["parse_failure_reasons"] = {evil: 1}
+    text = read(write_summary_md(str(tmp_path), META, [row]))
+    section = text.split("## Native parse failures by reason")[1].split("## Protocol limit")[0]
+    line = next(x for x in section.splitlines() if "http://x" in x)
+    assert line == r"| `` unknown tool [click](http://x) \| **b** `c` `` | 1 | 1 |"
