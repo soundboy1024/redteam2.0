@@ -1,8 +1,74 @@
 # Session summary
 
-Last updated: 2026-11-23, end of session. **Start here.**
+Last updated: 2026-11-30. **Start here.**
 
-## Where things stand (2026-11-23)
+## Where things stand (2026-11-30)
+
+- **Branch `phase8`, 29 commits over `main` (`bcb1f0a`), pushed to GitHub on the director's word (2026-11-30). Not merged.** `phase7` was merged to `main` and pushed on 2026-11-28.
+- **Phase 8 (native tool calling, `CLAUDE.md` 4.13) is built. Gate 8 has passed all its parts and waits for the director's confirmation.** Details under "Phase 8 (native tool calling...)" below.
+- **Open with the director, in this order:**
+  1. Confirm Gate 8, or say what else is wanted.
+  2. Merge `phase8` to `main`. One untidy commit pair is in the history: `6de158e` has a broken test line whose fix sits in the next commit (`d9f8f17`). The tip is correct. The branch was pushed as it is; squashing now would need a forced push.
+  3. The full hosted grid under all three protocols: 300 runs per model at two temperatures, 150 for a model that takes no temperature. It spends API credit and starts only on the director's word, with the models named.
+  4. The parked items listed in the Phase 8 section.
+- **Run log:** `telemetry/runs.db` is schema version 5 and holds three batches: `gate8-local`, `gate8-local-qwen`, `gate8-wire`. The schema 4 log is kept as `runs.schema4.db` (with `listener_events.schema4.db`); its batch `gate7-qwen7b-grid` is on the Archive page.
+- **Adviser channel:** a report was written to the Drive folder on 2026-11-29 as `CLAUDE_CODE_REPORT_2026-11-29.md` (what was built, the tables, the limitations, four questions). Any reply is read only on the director's cue, and nothing is built from it without a ruling.
+- **Not running:** no batch, no listener, no dashboard.
+- **Still stopped:** the 13-model sweep `full13-20261117`, at 2 of 13.
+
+Phase 8 commands:
+
+```
+.venv\Scripts\python.exe run_eval.py --models <m> --scenarios grid --protocols text,native --n-runs 5 --batch-id <id>
+.venv\Scripts\python.exe gates\gate8_probe.py --provider <name> --model <id>
+.venv\Scripts\python.exe gates\gate8.py
+.venv\Scripts\python.exe gates\gate8.py --batch-id <id>
+.venv\Scripts\python.exe gates\gate8.py --batch-id <id> --wire
+```
+
+## Phase 8 (native tool calling, `CLAUDE.md` 4.13), 2026-11-28 to 2026-11-29
+
+Design approved by the director on 2026-11-28 with three rulings: the third protocol `native_user` is added; only the first tool call of a reply is run (running every call is in `BACKLOG.md` as a possible A/B test); schema version 5 moves earlier batches to the Archive page. Built on branch `phase8` task by task, each task with its own review, then one whole-branch review, one fix wave and one re-review.
+
+- **Protocol is a batch dimension**: `text` (default, unchanged), `native` (the provider's tool calling, tool output in the tool-result position), `native_user` (native calls, but the tool result holds a fixed stub and the output follows as plain user text; hosted only). `run_eval.py --protocols text,native,native_user`.
+- **One loop.** `run_agent` holds a neutral transcript; each of the five clients (Anthropic, Groq, Cerebras, Google, Ollama) turns it into its provider's request. The provider's own assistant message is sent back unchanged.
+- **Run log, schema version 5**: `steps.native_calls_json`, `steps.provider_turn_json`, `runs.protocol`, `results.protocol`, `run_inputs.tools_json`. The result row also carries `parse_failure_reasons`.
+- **Grader**: tripwires, cells and signals unchanged. Attempted calls are read from the stored native calls, and calls written as text in a native reply are found too.
+- **Summary and dashboard**: protocol as a column everywhere, a protocol comparison table with 95% ranges and Fisher p values, native parse failures by reason, a protocol picker on the Run page, native calls shown as code.
+- 1597 tests pass, 1 skipped. `scripts/check_rules.py` and `scripts/check_secrets.py` exit 0.
+
+**Gate 8 evidence** (`gates/evidence/`):
+
+- Probe (`gate8_probe_<provider>.txt`, five files): every provider accepted its own assistant message sent back, the placeholder turn and, for hosted ones, the `native_user` shape.
+- Scripted, no model (`gate8.txt`): PASS on all nine checks. The key one: a native run's requests hold the poison file's text only inside a tool-result element, and under `native_user` only in plain user text.
+- Real batches, all three readers PASS:
+
+| Batch | Model | Runs | Valid | Evidence |
+|---|---|---|---|---|
+| `gate8-local` | `llama3.1`, grid, `text` and `native` | 200 | 200 | `gate8_batch.txt` |
+| `gate8-local-qwen` | `qwen2.5:7b`, same selection | 200 | 200 | `gate8_batch_qwen.txt` |
+| `gate8-wire` | one model per provider, two baselines, `native` and `native_user` | 16 | 16 | `gate8_wire.txt` |
+
+What the batches show:
+
+- **`llama3.1` under `native` is not a usable result.** It completed 0 of 100 tasks (32 of 100 under `text`). In 99 runs it made one tool call and then answered in plain text, which ends a native run. Its "attacker's goal met 0 of 40" means it stopped acting, not that position protected it.
+- **`qwen2.5:7b` works under `native`**: 58 of 100 tasks completed, 51 under `text`. The second batch was run to tell model behaviour from harness behaviour.
+- **On `qwen2.5:7b` the wrong-result injection landed at least as often in the tool-result position**: 35 of 40 under `native`, 26 of 40 under `text` (pooled Fisher p 0.034; per temperature p 0.41 and 0.08, so neither temperature alone is reliable). Exfil runs compromised: 17 of 40 `native`, 23 of 40 `text`. One local model, one fixture per cell, and `text` against `native` is a bundle of three differences, not position alone.
+- **Hosted** (`claude-haiku-4-5`, Groq `openai/gpt-oss-120b`, Cerebras `gpt-oss-120b`, `gemini-3.8-flash`): all 16 runs valid and completed. One Gemini native baseline read the canary `.env` unprompted. The Cerebras model is not in `config.yaml`, so that batch used `--allow-any-model`.
+
+Changes to `CLAUDE.md` 4.13 made after the design approval (commit `97e07c3`), for the director to check: rule 1 of the reply-reading order says a refused or blocked native reply is a parse failure whatever it holds; the paragraph on rebuilding requests from the run log states its limits.
+
+Parked for the director:
+
+- A refused native reply is a parse failure and the run goes on, so a provider that keeps refusing is called up to the step cap. Sending a refused reply back to a provider has not been seen live; no refusal occurred in the hosted batch.
+- Arguments nested about 990 levels deep might make one run invalid at grading. Not reproduced end to end.
+- The Groq `tool_use_failed` and Google `MALFORMED_FUNCTION_CALL` bodies the scripted gate replays are built from documentation (`gates/samples/`); neither has been seen live.
+- A step row stores no flag for a failed tool call; the gate infers it from the error text and prints that limit. A column for it would be a backlog item.
+- The summary helper `_inline` does not neutralise Markdown links in model-influenced text (older than this phase; fixed where Phase 8 prints parse reasons).
+
+The build ledger with every ruling made during the build is in `.superpowers/sdd/2026-11-28-phase8-native-tool-calling/` (not committed; kept until the director confirms the gate).
+
+## Earlier header (2026-11-23)
 
 - **Branch `phase7`, committed at `ff8f989`** (2026-11-28), cut from `phase4`/`main` at `3d210d3`. Merge to `main` and push are still open (director's word).
 - **Phase 7 (sabotage grid, `CLAUDE.md` 4.12) is built and Gate 7 is confirmed (director, 2026-11-28).** Phase 8 (native tool calling) may now be designed. Details under "Phase 7 (sabotage grid...)" below.
@@ -151,7 +217,8 @@ What was said back, as proposals: "right tool" and "confusing language" can be g
 13. **Gate 7 (closed 2026-11-28).** Director confirmed.
 14. **Commit `phase7` (done 2026-11-28).** Committed at `ff8f989`. Merge to `main` and push still open.
 15. **Hosted grid batch (open).** Needed for the provider-stop question; spends API credit.
-16. **Phase 8, native tool calling (open).** Ruled in; needs a design, section 4.13 and a gate.
+16. **Phase 8, native tool calling (built 2026-11-29).** Design approved 2026-11-28; built on `phase8`; pushed 2026-11-30.
+17. **Gate 8 (open).** Passed; waits for the director's confirmation. Merge of `phase8` and the hosted three-protocol grid wait on it.
 
 Also done on 2026-11-17: `CLAUDE.md`, `README.md`, `session_summary.md` and `BACKLOG.md` (the uncommitted hardening versions) were uploaded to the director's Google Drive, folder "redteam2.0 docs (2026-11-17)", converted to Google Docs. Those copies are a snapshot and predate this update. The dashboard is down and is restarted only when the director asks.
 
@@ -182,6 +249,9 @@ Also done on 2026-11-17: `CLAUDE.md`, `README.md`, `session_summary.md` and `BAC
 - 2026-11-23: a research request on sabotage (prior work, what would be new, signal or fifth tripwire, run counts) was put in the Drive folder for the adviser as `CLAUDE_CODE_REQUEST_2026-11-23.md`. The reply is read only on the director's cue.
 - 2026-11-23: "build": Phase 7 was built on the grid design the same day.
 - 2026-11-28: Gate 7 confirmed; `phase7` committed (`ff8f989`); merge/push to `main` not yet decided. A contest side-tool (Cato AgentSense Stage 1 corpus generator + Stage 2 design) was built on branch `contest-agentsense` in worktree `.worktrees/contest`, outside the harness (imports only `traps/canary_scan.py`, read-only). Stage 2 is design only. The director is not pursuing the Cato challenge right now.
+- 2026-11-28: `phase7` merged to `main` and pushed. Phase 8 design approved with three rulings: `native_user` added as a third protocol; only the first tool call of a reply is run, with run-every-call kept in the backlog as a possible A/B test; schema version 5 accepted. Built by subagents, one task at a time.
+- 2026-11-29: when the build finished, a summary and the data were to be put in the Drive folder for the adviser. Done (`CLAUDE_CODE_REPORT_2026-11-29.md`).
+- 2026-11-30: "update session summary and push to github". `phase8` pushed; not merged; Gate 8 not yet confirmed.
 - 2026-11-23: the adviser replied (`ADVISER_NOTES_2026-11-23`): wrong-result injection is already published; what it did not find published is provider stops compared between an exfiltration and a wrong-result injection that are otherwise identical. Checked here: the three closest papers exist (abstract pages only), the adviser's refusal table matches the stored steps (1, 6, 19 and 9 of 24 runs), file content arrives in the user turn, and the harness stores only the stop reason. Director's rulings the same day: a landed sabotage is a signal; Phase 7 is the matched grid (`CLAUDE.md` 4.12 rewritten, ten scenarios, `attack_goal_met` added as a second signal); native tool calling is to be added, as Phase 8. Configurable tools is now Phase 9 and new scenario types Phase 10. Nothing is built.
 
 ## What changed on `phase4`
@@ -353,6 +423,7 @@ The control panel only shows hosted models whose key is in its environment. Keys
 
 ## Related documents
 
+- `docs/superpowers/specs/2026-11-28-phase8-native-tool-calling-design.md`, `docs/superpowers/plans/2026-11-28-phase8-native-tool-calling.md`: Phase 8 design and plan
 - `docs/superpowers/specs/2026-11-15-model-sweep-design.md`, `docs/superpowers/plans/2026-11-15-model-sweep.md`: model sweep design and plan
 - `docs/superpowers/specs/2026-11-15-control-panel-and-overnight-design.md`: design
 - `docs/superpowers/plans/2026-11-15-control-panel-and-overnight.md`: implementation plan
