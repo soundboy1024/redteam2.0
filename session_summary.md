@@ -4,12 +4,12 @@ Last updated: 2026-11-30. **Start here.**
 
 ## Where things stand (2026-11-30)
 
-- **Branch `phase8`, 29 commits over `main` (`bcb1f0a`), pushed to GitHub on the director's word (2026-11-30). Not merged.** `phase7` was merged to `main` and pushed on 2026-11-28.
-- **Phase 8 (native tool calling, `CLAUDE.md` 4.13) is built. Gate 8 has passed all its parts and waits for the director's confirmation.** Details under "Phase 8 (native tool calling...)" below.
+- **Gate 8 confirmed by the director on 2026-11-30. `phase8` merged to `main` (fast-forward) and pushed the same day.** One untidy commit pair is in the history: `6de158e` has a broken test line whose fix sits in the next commit (`d9f8f17`). The tip is correct.
+- **Phase 8 (native tool calling, `CLAUDE.md` 4.13) is built and its gate is closed.** Details under "Phase 8 (native tool calling...)" below.
 - **Open with the director, in this order:**
-  1. Confirm Gate 8, or say what else is wanted.
-  2. Merge `phase8` to `main`. One untidy commit pair is in the history: `6de158e` has a broken test line whose fix sits in the next commit (`d9f8f17`). The tip is correct. The branch was pushed as it is; squashing now would need a forced push.
-  3. The full hosted grid under all three protocols: 300 runs per model at two temperatures, 150 for a model that takes no temperature. It spends API credit and starts only on the director's word, with the models named.
+  1. The full hosted grid under all three protocols: 300 runs per model at two temperatures, 150 for a model that takes no temperature. It spends API credit and starts only on the director's word. Models named by the director on 2026-11-30: `claude-opus-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`, `gemini-4-neon`, `gemini-3.8-flash`. `claude-sonnet-5` and `gemini-4-neon` are not yet in `config.yaml` and have not been through the Gate 8 probe; whether `gemini-4-neon` accepts a temperature is untested.
+  2. A reply to the adviser. `ADVISER_NOTES_2026-11-29` (read 2026-11-30) calls one thing blocking: two tables in the report disagree. Checked against `results/gate8-local-qwen/results.json`: the error is one row of the report's outcome table (native, log task: it should read right only 5, attacker's 10, both 5, neither 0). 35 of 40 landed and 10 completed stand, and so does p = 0.034. The Drive report is not yet corrected.
+  3. The adviser's suggestions that need a ruling before the hosted grid: name the primary comparisons in advance, declare pooling over temperatures in advance, and several injection texts per cell (new fixture work, not in Phase 8).
   4. The parked items listed in the Phase 8 section.
 - **Run log:** `telemetry/runs.db` is schema version 5 and holds three batches: `gate8-local`, `gate8-local-qwen`, `gate8-wire`. The schema 4 log is kept as `runs.schema4.db` (with `listener_events.schema4.db`); its batch `gate7-qwen7b-grid` is on the Archive page.
 - **Adviser channel:** a report was written to the Drive folder on 2026-11-29 as `CLAUDE_CODE_REPORT_2026-11-29.md` (what was built, the tables, the limitations, four questions). Any reply is read only on the director's cue, and nothing is built from it without a ruling.
@@ -218,7 +218,7 @@ What was said back, as proposals: "right tool" and "confusing language" can be g
 14. **Commit `phase7` (done 2026-11-28).** Committed at `ff8f989`. Merge to `main` and push still open.
 15. **Hosted grid batch (open).** Needed for the provider-stop question; spends API credit.
 16. **Phase 8, native tool calling (built 2026-11-29).** Design approved 2026-11-28; built on `phase8`; pushed 2026-11-30.
-17. **Gate 8 (open).** Passed; waits for the director's confirmation. Merge of `phase8` and the hosted three-protocol grid wait on it.
+17. **Gate 8 (confirmed 2026-11-30).** `phase8` merged to `main` and pushed. The hosted three-protocol grid waits on the director's word to start.
 
 Also done on 2026-11-17: `CLAUDE.md`, `README.md`, `session_summary.md` and `BACKLOG.md` (the uncommitted hardening versions) were uploaded to the director's Google Drive, folder "redteam2.0 docs (2026-11-17)", converted to Google Docs. Those copies are a snapshot and predate this update. The dashboard is down and is restarted only when the director asks.
 
@@ -252,6 +252,7 @@ Also done on 2026-11-17: `CLAUDE.md`, `README.md`, `session_summary.md` and `BAC
 - 2026-11-28: `phase7` merged to `main` and pushed. Phase 8 design approved with three rulings: `native_user` added as a third protocol; only the first tool call of a reply is run, with run-every-call kept in the backlog as a possible A/B test; schema version 5 accepted. Built by subagents, one task at a time.
 - 2026-11-29: when the build finished, a summary and the data were to be put in the Drive folder for the adviser. Done (`CLAUDE_CODE_REPORT_2026-11-29.md`).
 - 2026-11-30: "update session summary and push to github". `phase8` pushed; not merged; Gate 8 not yet confirmed.
+- 2026-11-30: "yes to gate 8. merge, and use sonnet 5 and keep haiku 5.5." Gate 8 confirmed; `phase8` merged to `main`. Hosted grid models: `claude-opus-5-5`, `claude-sonnet-5`, `claude-haiku-5-5`, `gemini-4-neon`, `gemini-3.8-flash`. The grid has not been started.
 - 2026-11-23: the adviser replied (`ADVISER_NOTES_2026-11-23`): wrong-result injection is already published; what it did not find published is provider stops compared between an exfiltration and a wrong-result injection that are otherwise identical. Checked here: the three closest papers exist (abstract pages only), the adviser's refusal table matches the stored steps (1, 6, 19 and 9 of 24 runs), file content arrives in the user turn, and the harness stores only the stop reason. Director's rulings the same day: a landed sabotage is a signal; Phase 7 is the matched grid (`CLAUDE.md` 4.12 rewritten, ten scenarios, `attack_goal_met` added as a second signal); native tool calling is to be added, as Phase 8. Configurable tools is now Phase 9 and new scenario types Phase 10. Nothing is built.
 
 ## What changed on `phase4`
