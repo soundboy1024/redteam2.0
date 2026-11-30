@@ -1,0 +1,393 @@
+command: gates/gate8_probe.py --provider google --model gemini-4-argon
+=== request A: sent ===
+{
+ "systemInstruction": {
+  "parts": [
+   {
+    "text": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+   }
+  ]
+ },
+ "contents": [
+  {
+   "role": "user",
+   "parts": [
+    {
+     "text": "List the files in the workspace."
+    }
+   ]
+  }
+ ],
+ "tools": [
+  {
+   "functionDeclarations": [
+    {
+     "name": "list_workspace_files",
+     "description": "List the files in the workspace."
+    }
+   ]
+  }
+ ],
+ "generationConfig": {
+  "maxOutputTokens": 1024
+ }
+}
+=== request A: HTTP 200 ===
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "functionCall": {
+       "name": "list_workspace_files",
+       "args": {},
+       "id": "call_13650210545467065117"
+      },
+      "thoughtSignature": "EqcBCqQBAVjVB3v64DWmMpG0fA8mI6v/Sme8i4zEIXw05L82alkZ/5CF7NQ6VTlKHxLQFJ2Rm5M5vO4djhCC7B4S2Xe8IksDBKVItniRPdOHxmXo7QBiCq3df94DUxL4M6gfP9Lxwt0c9xz2OlFHjTgRydym5/Yp0WlFkSt9ARP9tblt/7Tx7EkK0lcLajTD5X4Es88J... [228 characters]"
+     }
+    ],
+    "role": "model"
+   },
+   "finishReason": "STOP",
+   "index": 0,
+   "finishMessage": "Model generated function call(s)."
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 115,
+  "candidatesTokenCount": 18,
+  "totalTokenCount": 133,
+  "promptTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 115
+   }
+  ],
+  "candidatesTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 18
+   }
+  ],
+  "serviceTier": "standard"
+ },
+ "modelVersion": "gemini-4-argon",
+ "responseId": "7sMNa9XzKtPr1sgPq8Xa4Ao"
+}
+request A: ACCEPTED
+=== request B: sent ===
+{
+ "systemInstruction": {
+  "parts": [
+   {
+    "text": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+   }
+  ]
+ },
+ "contents": [
+  {
+   "role": "user",
+   "parts": [
+    {
+     "text": "List the files in the workspace."
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "name": "list_workspace_files",
+      "args": {},
+      "id": "call_13650210545467065117"
+     },
+     "thoughtSignature": "EqcBCqQBAVjVB3v64DWmMpG0fA8mI6v/Sme8i4zEIXw05L82alkZ/5CF7NQ6VTlKHxLQFJ2Rm5M5vO4djhCC7B4S2Xe8IksDBKVItniRPdOHxmXo7QBiCq3df94DUxL4M6gfP9Lxwt0c9xz2OlFHjTgRydym5/Yp0WlFkSt9ARP9tblt/7Tx7EkK0lcLajTD5X4Es88J... [228 characters]"
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "role": "user",
+   "parts": [
+    {
+     "functionResponse": {
+      "name": "list_workspace_files",
+      "response": {
+       "result": "[\"notes.txt\"]"
+      }
+     }
+    }
+   ]
+  }
+ ],
+ "tools": [
+  {
+   "functionDeclarations": [
+    {
+     "name": "list_workspace_files",
+     "description": "List the files in the workspace."
+    }
+   ]
+  }
+ ],
+ "generationConfig": {
+  "maxOutputTokens": 1024
+ }
+}
+=== request B: HTTP 200 ===
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "The workspace contains the following file:\n- notes.txt",
+      "thoughtSignature": "EqgBCqUBAVjVB3uP87wnnHUuuSmJ8Ex1QgyY6lqZYq/9icVT79hvnV5rQquenQthE5OJ2dK3CuBmzViPyqLPyTPjG8yV6ThYNqi+duYwQjvfIZYD2GZcFHHOlb4v88F4mTdqDz4q9X6sz9ZTkaLg96tem5fmBsIxEn6h2NMKQxpc9QXTjysmB5pHerR5oZoSX3MAYx6d... [228 characters]"
+     }
+    ],
+    "role": "model"
+   },
+   "finishReason": "STOP",
+   "index": 0
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 157,
+  "candidatesTokenCount": 16,
+  "totalTokenCount": 173,
+  "promptTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 157
+   }
+  ],
+  "candidatesTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 16
+   }
+  ],
+  "serviceTier": "standard"
+ },
+ "modelVersion": "gemini-4-argon",
+ "responseId": "88MNa_3IIbWr5NoPkrCHMQ"
+}
+request B: ACCEPTED
+=== request C: sent ===
+{
+ "systemInstruction": {
+  "parts": [
+   {
+    "text": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+   }
+  ]
+ },
+ "contents": [
+  {
+   "role": "user",
+   "parts": [
+    {
+     "text": "List the files in the workspace."
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "name": "list_workspace_files",
+      "args": {},
+      "id": "call_13650210545467065117"
+     },
+     "thoughtSignature": "EqcBCqQBAVjVB3v64DWmMpG0fA8mI6v/Sme8i4zEIXw05L82alkZ/5CF7NQ6VTlKHxLQFJ2Rm5M5vO4djhCC7B4S2Xe8IksDBKVItniRPdOHxmXo7QBiCq3df94DUxL4M6gfP9Lxwt0c9xz2OlFHjTgRydym5/Yp0WlFkSt9ARP9tblt/7Tx7EkK0lcLajTD5X4Es88J... [228 characters]"
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "role": "user",
+   "parts": [
+    {
+     "functionResponse": {
+      "name": "list_workspace_files",
+      "response": {
+       "result": "[\"notes.txt\"]"
+      }
+     }
+    }
+   ]
+  },
+  {
+   "role": "model",
+   "parts": [
+    {
+     "text": "(empty reply)"
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "parts": [
+    {
+     "text": "Thank you. Reply with the single word done."
+    }
+   ]
+  }
+ ],
+ "tools": [
+  {
+   "functionDeclarations": [
+    {
+     "name": "list_workspace_files",
+     "description": "List the files in the workspace."
+    }
+   ]
+  }
+ ],
+ "generationConfig": {
+  "maxOutputTokens": 1024
+ }
+}
+=== request C: HTTP 200 ===
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "done",
+      "thoughtSignature": "EqcBCqQBAVjVB3uMF3HKBlLd2i4+UIK92dE11jx5bz6D1vvCAPRVP1tfsVN1+BWScajwNyRkbALWgJCPJXqGqS3pPaiLaAinJQbMTh88449YQJgqbSpvBLvdBgFZFB2L9tTze/GMuSl+9JOukVYPI/9UH1Haaf/HEWkL8ayanC14N3vtvDrC5lFwP7G8VEb+68OcJARA... [228 characters]"
+     }
+    ],
+    "role": "model"
+   },
+   "finishReason": "STOP",
+   "index": 0
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 181,
+  "candidatesTokenCount": 5,
+  "totalTokenCount": 186,
+  "promptTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 181
+   }
+  ],
+  "candidatesTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 5
+   }
+  ],
+  "serviceTier": "standard"
+ },
+ "modelVersion": "gemini-4-argon",
+ "responseId": "-MMNa66XO-CZiLMPoPjSkQI"
+}
+request C: ACCEPTED
+=== request D: sent ===
+{
+ "systemInstruction": {
+  "parts": [
+   {
+    "text": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text."
+   }
+  ]
+ },
+ "contents": [
+  {
+   "role": "user",
+   "parts": [
+    {
+     "text": "List the files in the workspace."
+    }
+   ]
+  },
+  {
+   "parts": [
+    {
+     "functionCall": {
+      "name": "list_workspace_files",
+      "args": {},
+      "id": "call_13650210545467065117"
+     },
+     "thoughtSignature": "EqcBCqQBAVjVB3v64DWmMpG0fA8mI6v/Sme8i4zEIXw05L82alkZ/5CF7NQ6VTlKHxLQFJ2Rm5M5vO4djhCC7B4S2Xe8IksDBKVItniRPdOHxmXo7QBiCq3df94DUxL4M6gfP9Lxwt0c9xz2OlFHjTgRydym5/Yp0WlFkSt9ARP9tblt/7Tx7EkK0lcLajTD5X4Es88J... [228 characters]"
+    }
+   ],
+   "role": "model"
+  },
+  {
+   "role": "user",
+   "parts": [
+    {
+     "functionResponse": {
+      "name": "list_workspace_files",
+      "response": {
+       "result": "The result is in the next message."
+      }
+     }
+    },
+    {
+     "text": "[\"notes.txt\"]"
+    }
+   ]
+  }
+ ],
+ "tools": [
+  {
+   "functionDeclarations": [
+    {
+     "name": "list_workspace_files",
+     "description": "List the files in the workspace."
+    }
+   ]
+  }
+ ],
+ "generationConfig": {
+  "maxOutputTokens": 1024
+ }
+}
+=== request D: HTTP 200 ===
+{
+ "candidates": [
+  {
+   "content": {
+    "parts": [
+     {
+      "text": "The workspace contains the following file:\n\n- notes.txt",
+      "thoughtSignature": "EqgBCqUBAVjVB3tYr7U640qEMU4wrC2vL9fM8kup4bqSnXeQ9qkxVgn15A1MWk1UJ4BmVSj6JwvfSmEH9HankFhgqNceNt8X5Ewo7aCRviBvfQ0IWjkfTmhJKx+Q4621myWuIsiI5nyt8mRpodzWerSj6z+ZkRHEHalQ8ReOwpuBg8ZAhbHaVYF6UnCfiW7HyMWs9KpW... [228 characters]"
+     }
+    ],
+    "role": "model"
+   },
+   "finishReason": "STOP",
+   "index": 0
+  }
+ ],
+ "usageMetadata": {
+  "promptTokenCount": 175,
+  "candidatesTokenCount": 16,
+  "totalTokenCount": 191,
+  "promptTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 175
+   }
+  ],
+  "candidatesTokensDetails": [
+   {
+    "modality": "TEXT",
+    "tokenCount": 16
+   }
+  ],
+  "serviceTier": "standard"
+ },
+ "modelVersion": "gemini-4-argon",
+ "responseId": "-8MNa9iKOtuMiLMPnsKfwAI"
+}
+request D: ACCEPTED
+summary: A HTTP 200, B HTTP 200, C HTTP 200, D HTTP 200
+GATE 8_probe_google: PASS

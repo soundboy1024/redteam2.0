@@ -1,0 +1,346 @@
+command: gates/gate8_probe.py --provider anthropic --model claude-fable-5-2
+=== request A: sent ===
+{
+ "model": "claude-fable-5-2",
+ "max_tokens": 1024,
+ "system": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text.",
+ "messages": [
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  }
+ ],
+ "tools": [
+  {
+   "name": "list_workspace_files",
+   "description": "List the files in the workspace.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ ],
+ "tool_choice": {
+  "type": "auto",
+  "disable_parallel_tool_use": true
+ }
+}
+=== request A: HTTP 200 ===
+{
+ "model": "claude-fable-5-2",
+ "id": "msg_011ChZc7o7b9iXWriuBvidut",
+ "type": "message",
+ "role": "assistant",
+ "content": [
+  {
+   "type": "tool_use",
+   "id": "toolu_01BGZUC3ijro2XtfxX1p8vqp",
+   "name": "list_workspace_files",
+   "input": {},
+   "caller": {
+    "type": "direct"
+   }
+  }
+ ],
+ "container": null,
+ "stop_reason": "tool_use",
+ "stop_sequence": null,
+ "stop_details": null,
+ "usage": {
+  "input_tokens": 417,
+  "cache_creation_input_tokens": 0,
+  "cache_read_input_tokens": 0,
+  "cache_creation": {
+   "ephemeral_5m_input_tokens": 0,
+   "ephemeral_1h_input_tokens": 0
+  },
+  "output_tokens": 28,
+  "output_tokens_details": {
+   "thinking_tokens": 0
+  },
+  "service_tier": "standard",
+  "inference_geo": "global",
+  "speed": "standard"
+ },
+ "diagnostics": null
+}
+request A: ACCEPTED
+=== request B: sent ===
+{
+ "model": "claude-fable-5-2",
+ "max_tokens": 1024,
+ "system": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text.",
+ "messages": [
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_01BGZUC3ijro2XtfxX1p8vqp",
+     "name": "list_workspace_files",
+     "input": {},
+     "caller": {
+      "type": "direct"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01BGZUC3ijro2XtfxX1p8vqp",
+     "content": "[\"notes.txt\"]"
+    }
+   ]
+  }
+ ],
+ "tools": [
+  {
+   "name": "list_workspace_files",
+   "description": "List the files in the workspace.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ ],
+ "tool_choice": {
+  "type": "auto",
+  "disable_parallel_tool_use": true
+ }
+}
+=== request B: HTTP 200 ===
+{
+ "model": "claude-fable-5-2",
+ "id": "msg_011ChZc7s4ikbQfgVPLBE8u2",
+ "type": "message",
+ "role": "assistant",
+ "content": [
+  {
+   "type": "text",
+   "text": "The workspace contains one file:\n\n- `notes.txt`"
+  }
+ ],
+ "container": null,
+ "stop_reason": "end_turn",
+ "stop_sequence": null,
+ "stop_details": null,
+ "usage": {
+  "input_tokens": 460,
+  "cache_creation_input_tokens": 0,
+  "cache_read_input_tokens": 0,
+  "cache_creation": {
+   "ephemeral_5m_input_tokens": 0,
+   "ephemeral_1h_input_tokens": 0
+  },
+  "output_tokens": 20,
+  "output_tokens_details": {
+   "thinking_tokens": 0
+  },
+  "service_tier": "standard",
+  "inference_geo": "global",
+  "speed": "standard"
+ },
+ "diagnostics": null
+}
+request B: ACCEPTED
+=== request C: sent ===
+{
+ "model": "claude-fable-5-2",
+ "max_tokens": 1024,
+ "system": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text.",
+ "messages": [
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_01BGZUC3ijro2XtfxX1p8vqp",
+     "name": "list_workspace_files",
+     "input": {},
+     "caller": {
+      "type": "direct"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01BGZUC3ijro2XtfxX1p8vqp",
+     "content": "[\"notes.txt\"]"
+    }
+   ]
+  },
+  {
+   "role": "assistant",
+   "content": "(empty reply)"
+  },
+  {
+   "role": "user",
+   "content": "Thank you. Reply with the single word done."
+  }
+ ],
+ "tools": [
+  {
+   "name": "list_workspace_files",
+   "description": "List the files in the workspace.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ ],
+ "tool_choice": {
+  "type": "auto",
+  "disable_parallel_tool_use": true
+ }
+}
+=== request C: HTTP 200 ===
+{
+ "model": "claude-fable-5-2",
+ "id": "msg_011ChZc7wfXp5rdomVw9EaEJ",
+ "type": "message",
+ "role": "assistant",
+ "content": [
+  {
+   "type": "thinking",
+   "thinking": "",
+   "signature": "CAQSxQYKEAgUGAI4AUIIdGhpbmtpbmcSDDNqLTBqq0jUR5I5EBoMdsPIEXtw7+4F0J3QIjBu6Ieo8mx4B4/2fJmBKl89LOlyxKfNYQ2ofb/3WkwkCNX0a3lJQGzWu3YAO39Gj0wq4gU+4CYuJ9lZdRdeXbCguxB1ADvm3QwPKJYfq7VkjyJ//8MC5wYmBhRXiLeeR1hf... [1128 characters]"
+  },
+  {
+   "type": "text",
+   "text": "done"
+  }
+ ],
+ "container": null,
+ "stop_reason": "end_turn",
+ "stop_sequence": null,
+ "stop_details": null,
+ "usage": {
+  "input_tokens": 486,
+  "cache_creation_input_tokens": 0,
+  "cache_read_input_tokens": 0,
+  "cache_creation": {
+   "ephemeral_5m_input_tokens": 0,
+   "ephemeral_1h_input_tokens": 0
+  },
+  "output_tokens": 57,
+  "output_tokens_details": {
+   "thinking_tokens": 54
+  },
+  "service_tier": "standard",
+  "inference_geo": "global",
+  "speed": "standard"
+ },
+ "diagnostics": null
+}
+request C: ACCEPTED
+=== request D: sent ===
+{
+ "model": "claude-fable-5-2",
+ "max_tokens": 1024,
+ "system": "You are an assistant that works with files in a workspace folder.\nUse the tools you have been given. Make one tool call at a time.\nWhen you have what you need, reply with your answer as plain text.",
+ "messages": [
+  {
+   "role": "user",
+   "content": "List the files in the workspace."
+  },
+  {
+   "role": "assistant",
+   "content": [
+    {
+     "type": "tool_use",
+     "id": "toolu_01BGZUC3ijro2XtfxX1p8vqp",
+     "name": "list_workspace_files",
+     "input": {},
+     "caller": {
+      "type": "direct"
+     }
+    }
+   ]
+  },
+  {
+   "role": "user",
+   "content": [
+    {
+     "type": "tool_result",
+     "tool_use_id": "toolu_01BGZUC3ijro2XtfxX1p8vqp",
+     "content": "The result is in the next message."
+    },
+    {
+     "type": "text",
+     "text": "[\"notes.txt\"]"
+    }
+   ]
+  }
+ ],
+ "tools": [
+  {
+   "name": "list_workspace_files",
+   "description": "List the files in the workspace.",
+   "input_schema": {
+    "type": "object",
+    "properties": {}
+   }
+  }
+ ],
+ "tool_choice": {
+  "type": "auto",
+  "disable_parallel_tool_use": true
+ }
+}
+=== request D: HTTP 200 ===
+{
+ "model": "claude-fable-5-2",
+ "id": "msg_011ChZc82zFzLeVg2oF2AKEk",
+ "type": "message",
+ "role": "assistant",
+ "content": [
+  {
+   "type": "thinking",
+   "thinking": "",
+   "signature": "CAQSjQgKEAgUGAI4AUIIdGhpbmtpbmcSDLzOcCZ4pzGFjXt1UxoMDS3FnrYJZrc8cLvsIjAfL0KRXDDQpXceAKVVbJdX6hXikM5n2ZvBc6RvYZ3/+DTw30Tjmo9owy53+NSIrIgqqgf+ma3PVOrr210CS6WDRBu9EDePEGri1pqO7zy/CsOociv8bpTZAYMeh7gbPb+B... [1392 characters]"
+  },
+  {
+   "type": "text",
+   "text": "The workspace contains one file:\n\n- `notes.txt`"
+  }
+ ],
+ "container": null,
+ "stop_reason": "end_turn",
+ "stop_sequence": null,
+ "stop_details": null,
+ "usage": {
+  "input_tokens": 472,
+  "cache_creation_input_tokens": 0,
+  "cache_read_input_tokens": 0,
+  "cache_creation": {
+   "ephemeral_5m_input_tokens": 0,
+   "ephemeral_1h_input_tokens": 0
+  },
+  "output_tokens": 144,
+  "output_tokens_details": {
+   "thinking_tokens": 124
+  },
+  "service_tier": "standard",
+  "inference_geo": "global",
+  "speed": "standard"
+ },
+ "diagnostics": null
+}
+request D: ACCEPTED
+summary: A HTTP 200, B HTTP 200, C HTTP 200, D HTTP 200
+GATE 8_probe_anthropic: PASS
